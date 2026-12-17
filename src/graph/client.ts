@@ -4,11 +4,17 @@
  */
 import axios, { AxiosInstance, AxiosResponse, AxiosError } from "axios";
 import { basename } from "node:path";
-import { getAuthInstance } from "../auth/microsoft-graph-auth.js";
 import { GraphApiError, RetryHelper } from "./error-handler.js";
 import { assertGraphRequestUrl } from "./url-guard.js";
 import { GRAPH_BASE_URL, buildUrl } from "../config/endpoints.js";
-import { GraphResponse, WorkbookSession, McpResponse } from "./models.js";
+import {
+  BatchResponse,
+  DriveItem,
+  GraphResponse,
+  McpResponse,
+  User,
+  WorkbookSession,
+} from "./models.js";
 import { assertGraphPayloadHasNoError } from "./contracts.js";
 import {
   metadataCache,
@@ -17,8 +23,6 @@ import {
 } from "../utils/cache-manager.js";
 import { SecurityValidator, AuditLogger } from "../utils/security-validator.js";
 import { parsePositiveInt } from "../utils/parse-number.js";
-import * as FormData from "form-data";
-import { createReadStream } from "fs";
 import { lookup } from "mime-types";
 
 export interface RequestOptions {
@@ -156,7 +160,7 @@ export class GraphClient {
 
   async get<T>(
     endpoint: string,
-    params?: Record<string, any>,
+    params?: Record<string, unknown>,
     options: RequestOptions = {},
   ): Promise<McpResponse<T>> {
     // Validate OData parameters
@@ -172,7 +176,7 @@ export class GraphClient {
     if (this.isCacheableRequest(endpoint)) {
       const cached = metadataCache.get(cacheKey);
       if (cached) {
-        return this.wrapResponse(cached, "onedrive");
+        return this.wrapResponse(cached as T, "onedrive");
       }
     }
 
@@ -203,7 +207,7 @@ export class GraphClient {
 
   async post<T>(
     endpoint: string,
-    data?: any,
+    data?: unknown,
     options: RequestOptions = {},
   ): Promise<McpResponse<T>> {
     return this.executeWithRetry(
@@ -224,7 +228,7 @@ export class GraphClient {
 
   async put<T>(
     endpoint: string,
-    data?: any,
+    data?: unknown,
     options: RequestOptions = {},
   ): Promise<McpResponse<T>> {
     return this.executeWithRetry(
@@ -245,7 +249,7 @@ export class GraphClient {
 
   async patch<T>(
     endpoint: string,
-    data?: any,
+    data?: unknown,
     options: RequestOptions = {},
   ): Promise<McpResponse<T>> {
     return this.executeWithRetry(
@@ -311,7 +315,7 @@ export class GraphClient {
     filePath: string,
     fileName?: string,
     options: UploadOptions = {},
-  ): Promise<McpResponse<any>> {
+  ): Promise<McpResponse<DriveItem>> {
     const singleAttempt = parseUploadRetryPolicy(options.retryPolicy) === "single-attempt";
     const upload = async () => {
       const url = buildUrl(endpoint, {}, false);
@@ -370,7 +374,7 @@ export class GraphClient {
     filePath: string,
     fileName?: string,
     options: UploadOptions = {},
-  ): Promise<McpResponse<any>> {
+  ): Promise<McpResponse<DriveItem>> {
     const stats = await import("fs").then((fs) => fs.promises.stat(filePath));
     const fileSize = stats.size;
 
@@ -385,7 +389,10 @@ export class GraphClient {
       },
     };
 
-    const sessionResponse = await this.post<any>(sessionUrl, sessionData);
+    const sessionResponse = await this.post<{ uploadUrl?: string }>(
+      sessionUrl,
+      sessionData,
+    );
     if (!sessionResponse.success || !sessionResponse.data?.uploadUrl) {
       throw new GraphApiError("Failed to create upload session");
     }
@@ -423,7 +430,7 @@ export class GraphClient {
     fileSize: number,
     chunkSize: number,
     options: UploadOptions,
-  ): Promise<McpResponse<any>> {
+  ): Promise<McpResponse<DriveItem>> {
     let uploadedBytes = 0;
 
     return new Promise((resolve, reject) => {
@@ -447,7 +454,7 @@ export class GraphClient {
         }
 
         try {
-          let result: any;
+          let result: DriveItem | undefined;
           for (let i = 0; i < chunks.length; i++) {
             const chunk = chunks[i];
             const start = uploadedBytes;
@@ -481,7 +488,7 @@ export class GraphClient {
             }
           }
 
-          resolve(this.wrapResponse(result, "onedrive"));
+          resolve(this.wrapResponse(result as DriveItem, "onedrive"));
         } catch (error) {
           reject(new GraphApiError(error, "Large file upload"));
         }
@@ -540,10 +547,10 @@ export class GraphClient {
       id: string;
       method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
       url: string;
-      body?: any;
+      body?: unknown;
       headers?: Record<string, string>;
     }>,
-  ): Promise<McpResponse<any[]>> {
+  ): Promise<McpResponse<BatchResponse[]>> {
     const batchData = {
       requests: requests.map((req) => ({
         id: req.id,
@@ -554,7 +561,10 @@ export class GraphClient {
       })),
     };
 
-    const response = await this.post<any>("/$batch", batchData);
+    const response = await this.post<{ responses?: BatchResponse[] }>(
+      "/$batch",
+      batchData,
+    );
 
     if (response.success && response.data?.responses) {
       return this.wrapResponse(response.data.responses, "onedrive");
@@ -567,7 +577,7 @@ export class GraphClient {
 
   async getAllPages<T>(
     endpoint: string,
-    params?: Record<string, any>,
+    params?: Record<string, unknown>,
     options: PaginationOptions = {},
   ): Promise<McpResponse<T[]>> {
     const maxItems = options.maxItems ?? DEFAULT_MAX_PAGINATION_ITEMS;
@@ -658,7 +668,7 @@ export class GraphClient {
 
   private generateCacheKey(
     endpoint: string,
-    params?: Record<string, any>,
+    params?: Record<string, unknown>,
   ): string {
     const paramStr = params ? JSON.stringify(params) : "";
     return `${endpoint}:${paramStr}`;
@@ -674,7 +684,7 @@ export class GraphClient {
       /\/metadata$/,
       /\/lists$/,
       /\/columns$/,
-      /\/items\/[^\/]+$/,
+      /\/items\/[^/]+$/,
     ];
 
     const nonCacheablePatterns = [
@@ -717,7 +727,7 @@ export class GraphClient {
     filePath: string,
     fileName?: string,
     options: UploadOptions = {},
-  ): Promise<McpResponse<any>> {
+  ): Promise<McpResponse<DriveItem>> {
     // Validate file path
     const pathValidation = SecurityValidator.validatePath(endpoint);
     if (!pathValidation.isValid) {
@@ -758,7 +768,7 @@ export class GraphClient {
   async searchWithCache<T>(
     endpoint: string,
     query: string,
-    params?: Record<string, any>,
+    params?: Record<string, unknown>,
     options: RequestOptions = {},
   ): Promise<McpResponse<T[]>> {
     // Validate search query
@@ -775,7 +785,7 @@ export class GraphClient {
       AuditLogger.log("search", user, validation.sanitized!, "success", {
         cached: true,
       });
-      return this.wrapResponse(cached, "onedrive");
+      return this.wrapResponse(cached as T[], "onedrive");
     }
 
     // Execute search
@@ -823,7 +833,7 @@ export class GraphClient {
     driveCache.clear();
   }
 
-  getCacheStats(): any {
+  getCacheStats() {
     return {
       metadata: metadataCache.getStats(),
       search: searchCache.getStats(),
@@ -833,9 +843,9 @@ export class GraphClient {
 
   // Health check
 
-  async healthCheck(): Promise<McpResponse<{ status: string; user: any }>> {
+  async healthCheck(): Promise<McpResponse<{ status: string; user?: User }>> {
     try {
-      const response = await this.get<any>("/me");
+      const response = await this.get<User>("/me");
 
       if (response.success) {
         return this.wrapResponse({

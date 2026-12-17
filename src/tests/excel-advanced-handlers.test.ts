@@ -15,6 +15,40 @@ import {
 
 registerGraphClientTestLifecycle();
 
+interface ExcelOperationPayload {
+  operation?: string;
+  rowsWritten?: number;
+  columnsWritten?: number;
+  address?: string;
+  worksheet?: { name?: string; position?: number };
+  count?: number;
+  worksheets?: Array<{ name?: string }>;
+  formulas?: unknown[][];
+  formulasSet?: number;
+  table?: { name?: string };
+  chart?: { type?: string; id?: string };
+}
+
+interface ExcelAnalysisPayload {
+  analysisType?: string;
+  statistics?: Array<{ sum?: number; max?: number }>;
+  pivotTableCount?: number;
+  pivotTables?: Array<{ id?: string }>;
+  validation?: { type?: string };
+  range?: string;
+  count?: number;
+  namedRanges?: Array<{ name?: string }>;
+  usedRange?: {
+    totalCells?: number;
+    cellTypes?: {
+      empty: number;
+      numbers: number;
+      text: number;
+      formulas: number;
+    };
+  };
+}
+
 test("excel_operations resolves itemPath, creates session, executes operation, and closes session", async () => {
   const mock = createMockGraphClient({
     get: async (
@@ -82,7 +116,7 @@ test("excel_operations resolves itemPath, creates session, executes operation, a
       throw new Error(`Unexpected POST ${endpoint}`);
     },
   });
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleExcelOperations({
     itemPath: "Reports/book.xlsx",
@@ -92,7 +126,7 @@ test("excel_operations resolves itemPath, creates session, executes operation, a
     range: "A1:B2",
     useSession: true,
   })) as ToolEnvelope;
-  const payload = parsePayload<any>(response);
+  const payload = parsePayload(response);
 
   assert.equal(response.isError, undefined);
   assert.equal(payload.operation, "read_range");
@@ -127,7 +161,7 @@ test("excel_operations covers workbook operation branches", async () => {
       method: "patch",
       endpoint:
         "/me/drive/items/excel-1/workbook/worksheets/Sheet1/range(address='A1:B2')",
-      resultCheck: (payload: any) => {
+      resultCheck: (payload: ExcelOperationPayload) => {
         assert.equal(payload.rowsWritten, 2);
         assert.equal(payload.columnsWritten, 2);
         assert.equal(payload.address, "Sheet1!A1:B2");
@@ -142,9 +176,9 @@ test("excel_operations covers workbook operation branches", async () => {
       },
       method: "post",
       endpoint: "/me/drive/items/excel-1/workbook/worksheets/add",
-      resultCheck: (payload: any) => {
-        assert.equal(payload.worksheet.name, "Backlog");
-        assert.equal(payload.worksheet.position, 1);
+      resultCheck: (payload: ExcelOperationPayload) => {
+        assert.equal(payload.worksheet?.name, "Backlog");
+        assert.equal(payload.worksheet?.position, 1);
       },
     },
     {
@@ -152,9 +186,9 @@ test("excel_operations covers workbook operation branches", async () => {
       args: { itemId: "excel-1", operation: "list_worksheets" },
       method: "get",
       endpoint: "/me/drive/items/excel-1/workbook/worksheets",
-      resultCheck: (payload: any) => {
+      resultCheck: (payload: ExcelOperationPayload) => {
         assert.equal(payload.count, 2);
-        assert.equal(payload.worksheets[1].name, "Backlog");
+        assert.equal(payload.worksheets?.[1].name, "Backlog");
       },
     },
     {
@@ -168,7 +202,7 @@ test("excel_operations covers workbook operation branches", async () => {
       method: "get",
       endpoint:
         "/me/drive/items/excel-1/workbook/worksheets/Sheet1/range(address='C1:C2')",
-      resultCheck: (payload: any) => {
+      resultCheck: (payload: ExcelOperationPayload) => {
         assert.deepEqual(payload.formulas, [["=A1+B1"], ["=A2+B2"]]);
       },
     },
@@ -184,7 +218,7 @@ test("excel_operations covers workbook operation branches", async () => {
       method: "patch",
       endpoint:
         "/me/drive/items/excel-1/workbook/worksheets/Sheet1/range(address='C1:C2')",
-      resultCheck: (payload: any) => {
+      resultCheck: (payload: ExcelOperationPayload) => {
         assert.equal(payload.formulasSet, 2);
         assert.equal(payload.address, "Sheet1!C1:C2");
       },
@@ -202,10 +236,10 @@ test("excel_operations covers workbook operation branches", async () => {
       method: "post",
       endpoint: "/me/drive/items/excel-1/workbook/worksheets/Sheet1/tables/add",
       resultCheck: (
-        payload: any,
+        payload: ExcelOperationPayload,
         mock: ReturnType<typeof createMockGraphClient>,
       ) => {
-        assert.equal(payload.table.name, "Sales");
+        assert.equal(payload.table?.name, "Sales");
         assert.equal(mock.methodCalls("patch").length, 1);
         assert.deepEqual(mock.methodCalls("patch")[0].args, [
           "/me/drive/items/excel-1/workbook/tables/table-1",
@@ -225,9 +259,9 @@ test("excel_operations covers workbook operation branches", async () => {
       },
       method: "post",
       endpoint: "/me/drive/items/excel-1/workbook/worksheets/Sheet1/charts/add",
-      resultCheck: (payload: any) => {
-        assert.equal(payload.chart.type, "LineMarkers");
-        assert.equal(payload.chart.id, "chart-1");
+      resultCheck: (payload: ExcelOperationPayload) => {
+        assert.equal(payload.chart?.type, "LineMarkers");
+        assert.equal(payload.chart?.id, "chart-1");
       },
     },
   ] as const;
@@ -279,7 +313,7 @@ test("excel_operations covers workbook operation branches", async () => {
       },
       post: async (
         endpoint: string,
-        data?: any,
+        data?: unknown,
         options?: Record<string, unknown>,
       ) => {
         assert.deepEqual(options, { headers: undefined });
@@ -343,7 +377,7 @@ test("excel_operations covers workbook operation branches", async () => {
       },
       patch: async (
         endpoint: string,
-        data?: any,
+        data?: unknown,
         options?: Record<string, unknown>,
       ) => {
         assert.deepEqual(options, { headers: undefined });
@@ -377,12 +411,12 @@ test("excel_operations covers workbook operation branches", async () => {
         throw new Error(`Unexpected PATCH ${endpoint}`);
       },
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleExcelOperations(
       scenario.args,
     )) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(response.isError, undefined, scenario.name);
     assert.equal(payload.operation, scenario.name);
@@ -434,7 +468,7 @@ test("excel_operations validates required fields per operation and rejects inval
 
   for (const validationCase of validationCases) {
     const mock = createMockGraphClient();
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleExcelOperations(
       validationCase.args,
@@ -476,10 +510,10 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
           },
         };
       },
-      check: (payload: any) => {
-        assert.equal(payload.statistics.length, 2);
-        assert.equal(payload.statistics[0].sum, 9);
-        assert.equal(payload.statistics[1].max, 4);
+      check: (payload: ExcelAnalysisPayload) => {
+        assert.equal(payload.statistics?.length, 2);
+        assert.equal(payload.statistics?.[0].sum, 9);
+        assert.equal(payload.statistics?.[1].max, 4);
       },
     },
     {
@@ -514,9 +548,12 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
         );
         return { success: true };
       },
-      check: (payload: any, mock: ReturnType<typeof createMockGraphClient>) => {
+      check: (
+        payload: ExcelAnalysisPayload,
+        mock: ReturnType<typeof createMockGraphClient>,
+      ) => {
         assert.equal(payload.pivotTableCount, 1);
-        assert.equal(payload.pivotTables[0].id, "pivot-1");
+        assert.equal(payload.pivotTables?.[0].id, "pivot-1");
         assert.equal(mock.methodCalls("post").length, 1);
       },
     },
@@ -545,8 +582,8 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
           },
         };
       },
-      check: (payload: any) => {
-        assert.equal(payload.validation.type, "list");
+      check: (payload: ExcelAnalysisPayload) => {
+        assert.equal(payload.validation?.type, "list");
         assert.equal(payload.range, "usedRange");
       },
     },
@@ -581,9 +618,9 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
           },
         };
       },
-      check: (payload: any) => {
+      check: (payload: ExcelAnalysisPayload) => {
         assert.equal(payload.count, 1);
-        assert.equal(payload.namedRanges[0].name, "InputRange");
+        assert.equal(payload.namedRanges?.[0].name, "InputRange");
       },
     },
     {
@@ -615,9 +652,9 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
           },
         };
       },
-      check: (payload: any) => {
-        assert.equal(payload.usedRange.totalCells, 4);
-        assert.deepEqual(payload.usedRange.cellTypes, {
+      check: (payload: ExcelAnalysisPayload) => {
+        assert.equal(payload.usedRange?.totalCells, 4);
+        assert.deepEqual(payload.usedRange?.cellTypes, {
           empty: 2,
           numbers: 1,
           text: 1,
@@ -630,12 +667,12 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
   for (const scenario of scenarios) {
     const mock = createMockGraphClient({
       get: scenario.get,
-      post: (scenario as any).post,
+      post: "post" in scenario ? scenario.post : undefined,
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleExcelAnalysis(scenario.args)) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(response.isError, undefined, scenario.name);
     assert.equal(payload.analysisType, scenario.name);
@@ -645,7 +682,7 @@ test("excel_analysis covers statistics, pivot summary, data validation, named ra
 
 test("excel_analysis rejects missing item reference and invalid analysis type", async () => {
   let mock = createMockGraphClient();
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const missingItemResponse = (await handleExcelAnalysis({
     analysisType: "used_range",
@@ -657,7 +694,7 @@ test("excel_analysis rejects missing item reference and invalid analysis type", 
   );
 
   mock = createMockGraphClient();
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const invalidTypeResponse = (await handleExcelAnalysis({
     itemId: "excel-1",

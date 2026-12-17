@@ -6,9 +6,56 @@
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { getGraphClient } from "../../graph/client.js";
 import { jsonTextResponse, toolErrorResponse } from "../../graph/contracts.js";
-import { DriveItem, WorkbookSession } from "../../graph/models.js";
+import {
+  DriveItem,
+  GraphResponse,
+  WorkbookChart,
+  WorkbookNamedItem,
+  WorkbookRange,
+  WorkbookSession,
+  WorkbookTable,
+  Worksheet,
+} from "../../graph/models.js";
 import { getDriveRootEndpoint } from "../../graph/resource-resolver.js";
 import { resolveDriveTargetContext } from "../../sharepoint/site-resolver.js";
+
+type ExcelToolArgs = Record<string, unknown>;
+
+interface PivotTableEntry {
+  id: string;
+  name: string;
+  worksheet?: { name?: string };
+}
+
+interface DataValidationResponse {
+  errorAlert?: unknown;
+  errorMessage?: unknown;
+  errorTitle?: unknown;
+  operator?: unknown;
+  type?: unknown;
+  formula1?: unknown;
+  formula2?: unknown;
+}
+
+interface ColumnStatistics {
+  column: number;
+  columnLetter: string;
+  count: number;
+  sum: number;
+  mean: number;
+  median: number;
+  min: number;
+  max: number;
+  stdDev: number;
+}
+
+function optStr(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+function optBool(v: unknown, def: boolean): boolean {
+  return typeof v === "boolean" ? v : def;
+}
 
 function workbookPathSegment(value: string): string {
   return encodeURIComponent(value);
@@ -120,28 +167,31 @@ export const excelOperations: Tool = {
   },
 };
 
-export async function handleExcelOperations(args: any) {
+export async function handleExcelOperations(args: ExcelToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      itemId,
-      itemPath,
-      operation,
-      worksheet = "Sheet1",
-      range,
-      values,
-      formulas,
-      tableName,
-      hasHeaders = true,
-      chartType,
-      useSession = false,
-    } = args;
+    const itemId = optStr(args.itemId);
+    const itemPath = optStr(args.itemPath);
+    const operation = optStr(args.operation);
+    const worksheet =
+      typeof args.worksheet === "string" ? args.worksheet : "Sheet1";
+    const range = optStr(args.range);
+    const values = Array.isArray(args.values)
+      ? (args.values as unknown[][])
+      : undefined;
+    const formulas = Array.isArray(args.formulas)
+      ? (args.formulas as unknown[][])
+      : undefined;
+    const tableName = optStr(args.tableName);
+    const hasHeaders = optBool(args.hasHeaders, true);
+    const chartType = optStr(args.chartType);
+    const useSession = optBool(args.useSession, false);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -197,7 +247,11 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/${worksheetPath}/range(address='${workbookRangeAddress(range)}')`;
-          const response = await client.get<any>(endpoint, {}, { headers });
+          const response = await client.get<WorkbookRange>(
+            endpoint,
+            {},
+            { headers },
+          );
 
           if (response.success && response.data) {
             const rangeData = response.data;
@@ -226,7 +280,7 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/${worksheetPath}/range(address='${workbookRangeAddress(range)}')`;
-          const response = await client.patch<any>(
+          const response = await client.patch<WorkbookRange>(
             endpoint,
             { values },
             { headers },
@@ -254,7 +308,7 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/add`;
-          const response = await client.post<any>(
+          const response = await client.post<Worksheet>(
             endpoint,
             { name: worksheet },
             { headers },
@@ -277,15 +331,19 @@ export async function handleExcelOperations(args: any) {
 
         case "list_worksheets": {
           const endpoint = `${workbookBase}/worksheets`;
-          const response = await client.get<any>(endpoint, {}, { headers });
+          const response = await client.get<GraphResponse<Worksheet>>(
+            endpoint,
+            {},
+            { headers },
+          );
 
           if (response.success && response.data) {
-            const worksheets = (response.data as any).value || [];
+            const worksheets = response.data.value || [];
 
             return jsonTextResponse({
               operation: "list_worksheets",
               count: worksheets.length,
-              worksheets: worksheets.map((ws: any) => ({
+              worksheets: worksheets.map((ws: Worksheet) => ({
                 id: ws.id,
                 name: ws.name,
                 position: ws.position,
@@ -302,7 +360,7 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/${worksheetPath}/range(address='${workbookRangeAddress(range)}')`;
-          const response = await client.get<any>(
+          const response = await client.get<WorkbookRange>(
             endpoint,
             {
               $select: "formulas,address,rowCount,columnCount",
@@ -332,7 +390,7 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/${worksheetPath}/range(address='${workbookRangeAddress(range)}')`;
-          const response = await client.patch<any>(
+          const response = await client.patch<WorkbookRange>(
             endpoint,
             { formulas },
             { headers },
@@ -359,7 +417,7 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/${worksheetPath}/tables/add`;
-          const response = await client.post<any>(
+          const response = await client.post<WorkbookTable>(
             endpoint,
             {
               address: `${worksheet}!${range}`,
@@ -404,7 +462,7 @@ export async function handleExcelOperations(args: any) {
           }
 
           const endpoint = `${workbookBase}/worksheets/${worksheetPath}/charts/add`;
-          const response = await client.post<any>(
+          const response = await client.post<WorkbookChart>(
             endpoint,
             {
               type: chartType,
@@ -517,22 +575,21 @@ export const excelAnalysis: Tool = {
   },
 };
 
-export async function handleExcelAnalysis(args: any) {
+export async function handleExcelAnalysis(args: ExcelToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      itemId,
-      itemPath,
-      analysisType,
-      worksheet = "Sheet1",
-      range,
-    } = args;
+    const itemId = optStr(args.itemId);
+    const itemPath = optStr(args.itemPath);
+    const analysisType = optStr(args.analysisType);
+    const worksheet =
+      typeof args.worksheet === "string" ? args.worksheet : "Sheet1";
+    const range = optStr(args.range);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -567,22 +624,22 @@ export async function handleExcelAnalysis(args: any) {
           ? `${workbookBase}/worksheets/${worksheetPath}/range(address='${workbookRangeAddress(range)}')`
           : `${workbookBase}/worksheets/${worksheetPath}/usedRange`;
 
-        const rangeResponse = await client.get<any>(rangeEndpoint);
+        const rangeResponse = await client.get<WorkbookRange>(rangeEndpoint);
 
         if (rangeResponse.success && rangeResponse.data) {
           const data = rangeResponse.data;
           const values = data.values || [];
 
           // Calculate statistics for numeric columns
-          const stats: any[] = [];
+          const stats: ColumnStatistics[] = [];
 
           if (values.length > 0) {
             const columnCount = values[0].length;
 
             for (let col = 0; col < columnCount; col++) {
               const columnValues = values
-                .map((row: any[]) => row[col])
-                .filter((val: any) => typeof val === "number");
+                .map((row: unknown[]) => row[col])
+                .filter((val): val is number => typeof val === "number");
 
               if (columnValues.length > 0) {
                 const sum = columnValues.reduce(
@@ -632,13 +689,14 @@ export async function handleExcelAnalysis(args: any) {
       case "pivot_summary": {
         // Get pivot tables in the workbook
         const pivotEndpoint = `${workbookBase}/worksheets/${worksheetPath}/pivotTables`;
-        const pivotResponse = await client.get<any>(pivotEndpoint);
+        const pivotResponse =
+          await client.get<GraphResponse<PivotTableEntry>>(pivotEndpoint);
 
         if (pivotResponse.success && pivotResponse.data) {
-          const pivotTables = (pivotResponse.data as any).value || [];
+          const pivotTables = pivotResponse.data.value || [];
 
           const summaries = await Promise.all(
-            pivotTables.map(async (pivot: any) => {
+            pivotTables.map(async (pivot: PivotTableEntry) => {
               const refreshEndpoint = `${workbookBase}/worksheets/${worksheetPath}/pivotTables/${pivot.id}/refresh`;
               await client.post(refreshEndpoint, {});
 
@@ -666,7 +724,8 @@ export async function handleExcelAnalysis(args: any) {
           ? `${workbookBase}/worksheets/${worksheetPath}/range(address='${workbookRangeAddress(range)}')/dataValidation`
           : `${workbookBase}/worksheets/${worksheetPath}/usedRange/dataValidation`;
 
-        const validationResponse = await client.get<any>(validationEndpoint);
+        const validationResponse =
+          await client.get<DataValidationResponse>(validationEndpoint);
 
         if (validationResponse.success && validationResponse.data) {
           const validation = validationResponse.data;
@@ -692,15 +751,18 @@ export async function handleExcelAnalysis(args: any) {
       case "named_ranges": {
         // Get all named ranges in the workbook
         const namedRangesEndpoint = `${workbookBase}/names`;
-        const namedRangesResponse = await client.get<any>(namedRangesEndpoint);
+        const namedRangesResponse =
+          await client.get<GraphResponse<WorkbookNamedItem>>(
+            namedRangesEndpoint,
+          );
 
         if (namedRangesResponse.success && namedRangesResponse.data) {
-          const namedRanges = (namedRangesResponse.data as any).value || [];
+          const namedRanges = namedRangesResponse.data.value || [];
 
           return jsonTextResponse({
             analysisType: "named_ranges",
             count: namedRanges.length,
-            namedRanges: namedRanges.map((nr: any) => ({
+            namedRanges: namedRanges.map((nr: WorkbookNamedItem) => ({
               name: nr.name,
               type: nr.type,
               value: nr.value,
@@ -715,7 +777,8 @@ export async function handleExcelAnalysis(args: any) {
       case "used_range": {
         // Get the used range of the worksheet
         const usedRangeEndpoint = `${workbookBase}/worksheets/${worksheetPath}/usedRange`;
-        const usedRangeResponse = await client.get<any>(usedRangeEndpoint);
+        const usedRangeResponse =
+          await client.get<WorkbookRange>(usedRangeEndpoint);
 
         if (usedRangeResponse.success && usedRangeResponse.data) {
           const usedRange = usedRangeResponse.data;
@@ -743,7 +806,7 @@ export async function handleExcelAnalysis(args: any) {
           const formulas = usedRange.formulas || [];
           for (const row of formulas) {
             for (const formula of row) {
-              if (formula && formula.startsWith("=")) {
+              if (typeof formula === "string" && formula.startsWith("=")) {
                 formulaCells++;
               }
             }

@@ -6,12 +6,47 @@
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { getGraphClient } from "../../graph/client.js";
 import { jsonTextResponse, toolErrorResponse } from "../../graph/contracts.js";
-import { DriveItem, Permission, User } from "../../graph/models.js";
-import {
-  buildDriveItemEndpoint,
-  getDriveRootEndpoint,
-} from "../../graph/resource-resolver.js";
+import { GraphResponse, Permission } from "../../graph/models.js";
+import { buildDriveItemEndpoint } from "../../graph/resource-resolver.js";
 import { resolveDriveTargetContext } from "../../sharepoint/site-resolver.js";
+
+type CollaborationToolArgs = Record<string, unknown>;
+
+interface GraphPermissionIdentity {
+  user?: {
+    email?: string;
+    displayName?: string;
+    id?: string;
+  };
+  application?: {
+    displayName?: string;
+    id?: string;
+  };
+}
+
+interface GraphPermissionEntry {
+  id?: string;
+  roles?: string[];
+  grantedTo?: GraphPermissionIdentity;
+  grantedToIdentities?: GraphPermissionIdentity[];
+  link?: {
+    type?: string;
+    scope?: string;
+    webUrl?: string;
+  };
+  inheritedFrom?: unknown;
+  expirationDateTime?: string;
+  hasPassword?: boolean;
+  shareId?: string;
+}
+
+function optStr(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+function optBool(v: unknown, def: boolean): boolean {
+  return typeof v === "boolean" ? v : def;
+}
 
 // Tool 1: Advanced sharing with email notifications
 export const advancedShare: Tool = {
@@ -85,26 +120,29 @@ export const advancedShare: Tool = {
   },
 };
 
-export async function handleAdvancedShare(args: any) {
+export async function handleAdvancedShare(args: CollaborationToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      itemId,
-      itemPath,
-      recipients,
-      permission = "read",
-      requireSignIn = true,
-      sendInvitation = true,
-      message,
-      expirationDateTime,
-      retainInheritedPermissions = true,
-    } = args;
+    const itemId = optStr(args.itemId);
+    const itemPath = optStr(args.itemPath);
+    const recipients = Array.isArray(args.recipients)
+      ? args.recipients.filter((r): r is string => typeof r === "string")
+      : [];
+    const permission = optStr(args.permission) ?? "read";
+    const requireSignIn = optBool(args.requireSignIn, true);
+    const sendInvitation = optBool(args.sendInvitation, true);
+    const message = optStr(args.message);
+    const expirationDateTime = optStr(args.expirationDateTime);
+    const retainInheritedPermissions = optBool(
+      args.retainInheritedPermissions,
+      true,
+    );
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -118,7 +156,7 @@ export async function handleAdvancedShare(args: any) {
       "/invite",
     );
 
-    const inviteData: any = {
+    const inviteData: Record<string, unknown> = {
       recipients: recipients.map((email: string) => ({
         email,
       })),
@@ -136,7 +174,10 @@ export async function handleAdvancedShare(args: any) {
       inviteData.expirationDateTime = expirationDateTime;
     }
 
-    const response = await client.post<any>(endpoint, inviteData);
+    const response = await client.post<GraphResponse<GraphPermissionEntry>>(
+      endpoint,
+      inviteData,
+    );
 
     if (response.success && response.data) {
       const permissions = response.data.value || [];
@@ -146,7 +187,7 @@ export async function handleAdvancedShare(args: any) {
         message: "Sharing invitations sent successfully",
         recipientCount: recipients.length,
         sendInvitation,
-        permissions: permissions.map((perm: any) => ({
+        permissions: permissions.map((perm: GraphPermissionEntry) => ({
           id: perm.id,
           grantedTo:
             perm.grantedTo?.user?.email || perm.grantedTo?.user?.displayName,
@@ -216,16 +257,22 @@ export const managePermissions: Tool = {
   },
 };
 
-export async function handleManagePermissions(args: any) {
+export async function handleManagePermissions(args: CollaborationToolArgs) {
   try {
     const client = getGraphClient();
-    const { itemId, itemPath, action = "list", permissionId, newRoles } = args;
+    const itemId = optStr(args.itemId);
+    const itemPath = optStr(args.itemPath);
+    const action = optStr(args.action) ?? "list";
+    const permissionId = optStr(args.permissionId);
+    const newRoles = Array.isArray(args.newRoles)
+      ? args.newRoles.filter((r): r is string => typeof r === "string")
+      : undefined;
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -244,15 +291,16 @@ export async function handleManagePermissions(args: any) {
     switch (action) {
       case "list": {
         const endpoint = `${baseEndpoint}/permissions`;
-        const response = await client.get<any>(endpoint);
+        const response =
+          await client.get<GraphResponse<GraphPermissionEntry>>(endpoint);
 
         if (response.success && response.data) {
-          const permissions = (response.data as any).value || [];
+          const permissions = response.data.value || [];
 
           return jsonTextResponse({
             action: "list",
             permissionCount: permissions.length,
-            permissions: permissions.map((perm: any) => ({
+            permissions: permissions.map((perm: GraphPermissionEntry) => ({
               id: perm.id,
               roles: perm.roles,
               grantedTo: {
@@ -388,16 +436,19 @@ export const checkUserAccess: Tool = {
   },
 };
 
-export async function handleCheckUserAccess(args: any) {
+export async function handleCheckUserAccess(args: CollaborationToolArgs) {
   try {
     const client = getGraphClient();
-    const { itemId, itemPath, userEmail, includeInherited = true } = args;
+    const itemId = optStr(args.itemId);
+    const itemPath = optStr(args.itemPath);
+    const userEmail = optStr(args.userEmail) ?? "";
+    const includeInherited = optBool(args.includeInherited, true);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -415,36 +466,43 @@ export async function handleCheckUserAccess(args: any) {
 
     // Get all permissions for the item
     const permissionsEndpoint = `${baseEndpoint}/permissions`;
-    const response = await client.get<any>(permissionsEndpoint);
+    const response =
+      await client.get<GraphResponse<GraphPermissionEntry>>(
+        permissionsEndpoint,
+      );
 
     if (response.success && response.data) {
-      const allPermissions = (response.data as any).value || [];
+      const allPermissions = response.data.value || [];
 
       // Filter permissions for the specific user
-      const userPermissions = allPermissions.filter((perm: any) => {
-        // Check direct user permissions
-        if (
-          perm.grantedTo?.user?.email?.toLowerCase() === userEmail.toLowerCase()
-        ) {
-          return true;
-        }
+      const userPermissions = allPermissions.filter(
+        (perm: GraphPermissionEntry) => {
+          // Check direct user permissions
+          if (
+            perm.grantedTo?.user?.email?.toLowerCase() ===
+            userEmail.toLowerCase()
+          ) {
+            return true;
+          }
 
-        // Check granted to identities (for shared links)
-        if (perm.grantedToIdentities) {
-          return perm.grantedToIdentities.some(
-            (identity: any) =>
-              identity.user?.email?.toLowerCase() === userEmail.toLowerCase(),
-          );
-        }
+          // Check granted to identities (for shared links)
+          if (perm.grantedToIdentities) {
+            return perm.grantedToIdentities.some(
+              (identity: GraphPermissionIdentity) =>
+                identity.user?.email?.toLowerCase() === userEmail.toLowerCase(),
+            );
+          }
 
-        return false;
-      });
+          return false;
+        },
+      );
 
       // Check for inherited permissions if requested
-      let inheritedPermissions: any[] = [];
+      let inheritedPermissions: GraphPermissionEntry[] = [];
       if (includeInherited) {
         inheritedPermissions = allPermissions.filter(
-          (perm: any) => perm.inheritedFrom && !userPermissions.includes(perm),
+          (perm: GraphPermissionEntry) =>
+            perm.inheritedFrom && !userPermissions.includes(perm),
         );
       }
 
@@ -452,27 +510,33 @@ export async function handleCheckUserAccess(args: any) {
         userPermissions.length > 0 || inheritedPermissions.length > 0;
       const effectiveRoles = new Set<string>();
 
-      [...userPermissions, ...inheritedPermissions].forEach((perm: any) => {
-        if (perm.roles) {
-          perm.roles.forEach((role: string) => effectiveRoles.add(role));
-        }
-      });
+      [...userPermissions, ...inheritedPermissions].forEach(
+        (perm: GraphPermissionEntry) => {
+          if (perm.roles) {
+            perm.roles.forEach((role: string) => effectiveRoles.add(role));
+          }
+        },
+      );
 
       return jsonTextResponse({
         userEmail,
         hasAccess,
         effectiveRoles: Array.from(effectiveRoles),
-        directPermissions: userPermissions.map((perm: any) => ({
-          id: perm.id,
-          roles: perm.roles,
-          type: perm.link ? "link" : "direct",
-          expirationDateTime: perm.expirationDateTime,
-        })),
-        inheritedPermissions: inheritedPermissions.map((perm: any) => ({
-          id: perm.id,
-          roles: perm.roles,
-          inheritedFrom: perm.inheritedFrom,
-        })),
+        directPermissions: userPermissions.map(
+          (perm: GraphPermissionEntry) => ({
+            id: perm.id,
+            roles: perm.roles,
+            type: perm.link ? "link" : "direct",
+            expirationDateTime: perm.expirationDateTime,
+          }),
+        ),
+        inheritedPermissions: inheritedPermissions.map(
+          (perm: GraphPermissionEntry) => ({
+            id: perm.id,
+            roles: perm.roles,
+            inheritedFrom: perm.inheritedFrom,
+          }),
+        ),
         summary: {
           canRead:
             effectiveRoles.has("read") ||

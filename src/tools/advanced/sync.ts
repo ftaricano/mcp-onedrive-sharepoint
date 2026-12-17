@@ -7,6 +7,7 @@ import { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { getGraphClient } from "../../graph/client.js";
 import { jsonTextResponse, toolErrorResponse } from "../../graph/contracts.js";
 import { createUserFriendlyError } from "../../graph/error-handler.js";
+import { DriveItem, GraphResponse, McpResponse } from "../../graph/models.js";
 import { getDriveRootEndpoint } from "../../graph/resource-resolver.js";
 import { resolveDriveTargetContext } from "../../sharepoint/site-resolver.js";
 import {
@@ -15,6 +16,42 @@ import {
 } from "../../utils/local-path.js";
 import * as fs from "fs";
 import * as path from "path";
+
+type SyncToolArgs = Record<string, unknown>;
+
+interface BatchFileOperationInput {
+  operation: string;
+  source?: string;
+  destination?: string;
+  itemId?: string;
+  newName?: string;
+}
+
+interface BatchFileOperationResult {
+  index: number;
+  operation: string;
+  source?: string;
+  destination?: string;
+  success?: boolean;
+  status?: string;
+  itemId?: string;
+  size?: number;
+  error?: string;
+}
+
+function optStr(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+function optBool(v: unknown, def: boolean): boolean {
+  return typeof v === "boolean" ? v : def;
+}
+
+function optStrArray(v: unknown): string[] {
+  return Array.isArray(v)
+    ? v.filter((item): item is string => typeof item === "string")
+    : [];
+}
 
 // Tool 1: Sync folder (bidirectional)
 export const syncFolder: Tool = {
@@ -81,24 +118,22 @@ export const syncFolder: Tool = {
   },
 };
 
-export async function handleSyncFolder(args: any) {
+export async function handleSyncFolder(args: SyncToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      localPath,
-      remotePath,
-      direction = "bidirectional",
-      conflictResolution = "newer",
-      includePatterns = [],
-      excludePatterns = [],
-      deleteOrphans = false,
-    } = args;
+    const localPath = optStr(args.localPath) ?? "";
+    const remotePath = optStr(args.remotePath) ?? "";
+    const direction = optStr(args.direction) ?? "bidirectional";
+    const conflictResolution = optStr(args.conflictResolution) ?? "newer";
+    const includePatterns = optStrArray(args.includePatterns);
+    const excludePatterns = optStrArray(args.excludePatterns);
+    const deleteOrphans = optBool(args.deleteOrphans, false);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -106,12 +141,20 @@ export async function handleSyncFolder(args: any) {
     const driveRoot = getDriveRootEndpoint({ siteId, driveId });
 
     const syncResults = {
-      uploaded: [] as any[],
-      downloaded: [] as any[],
-      skipped: [] as any[],
-      conflicts: [] as any[],
-      errors: [] as any[],
-      deleted: [] as any[],
+      uploaded: [] as Array<{ name: string; size: number; localPath: string }>,
+      downloaded: [] as Array<{
+        name: string;
+        size?: number;
+        localPath: string;
+      }>,
+      skipped: [] as Array<{ name: string; reason: string }>,
+      conflicts: [] as Array<{
+        name: string;
+        resolution: string;
+        newName: string;
+      }>,
+      errors: [] as Array<{ name: string; error: string; operation: string }>,
+      deleted: [] as Array<{ name: string; location: string }>,
     };
 
     const safeLocalPath = resolveLocalPath(localPath);
@@ -129,7 +172,7 @@ export async function handleSyncFolder(args: any) {
     // Get remote folder contents
     const remoteEndpoint = `${driveRoot}/root:/${remotePath}:/children`;
 
-    const remoteItems: any[] = [];
+    const remoteItems: DriveItem[] = [];
     let nextEndpoint: string | undefined = remoteEndpoint;
     let nextParams: Record<string, string> | undefined = {
       $select: "id,name,size,lastModifiedDateTime,file,folder",
@@ -137,17 +180,15 @@ export async function handleSyncFolder(args: any) {
     };
 
     while (nextEndpoint) {
-      const remoteResponse: any = await client.get<any>(
-        nextEndpoint,
-        nextParams,
-      );
+      const remoteResponse: McpResponse<GraphResponse<DriveItem>> =
+        await client.get<GraphResponse<DriveItem>>(nextEndpoint, nextParams);
 
       if (!remoteResponse.success || !remoteResponse.data) {
         break;
       }
 
-      remoteItems.push(...((remoteResponse.data as any).value || []));
-      nextEndpoint = (remoteResponse.data as any)["@odata.nextLink"];
+      remoteItems.push(...(remoteResponse.data.value || []));
+      nextEndpoint = remoteResponse.data["@odata.nextLink"];
       nextParams = undefined;
     }
 
@@ -155,8 +196,8 @@ export async function handleSyncFolder(args: any) {
     const localItems = fs.readdirSync(safeLocalPath, { withFileTypes: true });
 
     // Create maps for comparison
-    const remoteMap = new Map(
-      remoteItems.map((item: any) => [item.name, item]),
+    const remoteMap = new Map<string, DriveItem>(
+      remoteItems.map((item) => [item.name, item]),
     );
     const localMap = new Map(localItems.map((item) => [item.name, item]));
 
@@ -210,10 +251,8 @@ export async function handleSyncFolder(args: any) {
         let shouldUpload = false;
         if (!remoteItem) {
           shouldUpload = true;
-        } else if ((remoteItem as any).file) {
-          const remoteModified = new Date(
-            (remoteItem as any).lastModifiedDateTime,
-          );
+        } else if (remoteItem.file) {
+          const remoteModified = new Date(remoteItem.lastModifiedDateTime);
           const localModified = localStats.mtime;
 
           switch (conflictResolution) {
@@ -528,16 +567,20 @@ export const batchFileOperations: Tool = {
   },
 };
 
-export async function handleBatchFileOperations(args: any) {
+export async function handleBatchFileOperations(args: SyncToolArgs) {
   try {
     const client = getGraphClient();
-    const { operations, stopOnError = false, parallel = false } = args;
+    const operations = Array.isArray(args.operations)
+      ? (args.operations as BatchFileOperationInput[])
+      : undefined;
+    const stopOnError = optBool(args.stopOnError, false);
+    const parallel = optBool(args.parallel, false);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -552,10 +595,13 @@ export async function handleBatchFileOperations(args: any) {
       throw new Error("Maximum 50 operations allowed per batch");
     }
 
-    const results: any[] = [];
+    const results: BatchFileOperationResult[] = [];
 
-    const processOperation = async (op: any, index: number) => {
-      const result: any = {
+    const processOperation = async (
+      op: BatchFileOperationInput,
+      index: number,
+    ): Promise<BatchFileOperationResult> => {
+      const result: BatchFileOperationResult = {
         index,
         operation: op.operation,
         source: op.source,
@@ -584,7 +630,7 @@ export async function handleBatchFileOperations(args: any) {
 
             result.success = response.success;
             if (response.data) {
-              result.itemId = (response.data as any).id;
+              result.itemId = response.data.id;
             }
             break;
           }
@@ -691,8 +737,9 @@ export async function handleBatchFileOperations(args: any) {
 
     if (parallel) {
       // Process operations in parallel
-      const promises = operations.map((op: any, index: number) =>
-        processOperation(op, index),
+      const promises = operations.map(
+        (op: BatchFileOperationInput, index: number) =>
+          processOperation(op, index),
       );
       const parallelResults = await Promise.allSettled(promises);
 

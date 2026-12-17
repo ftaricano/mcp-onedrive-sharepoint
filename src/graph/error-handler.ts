@@ -4,20 +4,20 @@ import { redactDiagnostic as redactOutput } from "../utils/redaction.js";
  * Business-aware error categorization and user-friendly messaging
  */
 
-import { GraphError, ApiError } from "./models";
+import { ApiError } from "./models";
 
 export class GraphApiError extends Error {
   public readonly code: string;
   public readonly statusCode?: number;
   public readonly context?: string;
-  public readonly originalError?: any;
+  public readonly originalError?: unknown;
   public readonly category: ErrorCategory;
   public readonly severity: ErrorSeverity;
   public readonly isRetryable: boolean;
   public readonly suggestedAction?: string;
 
   constructor(
-    error: GraphError | Error | any,
+    error: unknown,
     context?: string,
     statusCode?: number,
   ) {
@@ -67,18 +67,46 @@ export class GraphApiError extends Error {
     };
   }
 
-  static extractMessage(error: any): string {
+  static extractMessage(error: unknown): string {
     if (typeof error === "string") return error;
-    if (error?.error?.message) return error.error.message;
-    if (error?.message) return error.message;
-    if (error?.error_description) return error.error_description;
+    if (error && typeof error === "object") {
+      const record = error as {
+        error?: { message?: unknown };
+        message?: unknown;
+        error_description?: unknown;
+      };
+      if (typeof record.error?.message === "string" && record.error.message) {
+        return record.error.message;
+      }
+      if (typeof record.message === "string" && record.message) {
+        return record.message;
+      }
+      if (
+        typeof record.error_description === "string" &&
+        record.error_description
+      ) {
+        return record.error_description;
+      }
+    }
     return "Unknown Microsoft Graph API error";
   }
 
-  static extractCode(error: any, fallbackNetworkCode?: string): string {
-    if (typeof error?.error?.code === "string") return error.error.code;
-    if (typeof error?.code === "string") return error.code;
-    if (typeof error?.error === "string") return error.error;
+  static extractCode(error: unknown, fallbackNetworkCode?: string): string {
+    if (error && typeof error === "object") {
+      const record = error as {
+        error?: { code?: unknown } | string;
+        code?: unknown;
+      };
+      if (
+        record.error &&
+        typeof record.error === "object" &&
+        typeof record.error.code === "string"
+      ) {
+        return record.error.code;
+      }
+      if (typeof record.code === "string") return record.code;
+      if (typeof record.error === "string") return record.error;
+    }
     if (fallbackNetworkCode) return fallbackNetworkCode;
     return "UnknownError";
   }
@@ -459,31 +487,34 @@ export class RetryHelper {
 }
 
 // Utility functions for common error scenarios
-export function isAuthenticationError(error: any): boolean {
+export function isAuthenticationError(error: unknown): boolean {
   const graphError =
     error instanceof GraphApiError ? error : new GraphApiError(error);
   return graphError.category === "Authentication";
 }
 
-export function isPermissionError(error: any): boolean {
+export function isPermissionError(error: unknown): boolean {
   const graphError =
     error instanceof GraphApiError ? error : new GraphApiError(error);
   return graphError.category === "Permission";
 }
 
-export function isNotFoundError(error: any): boolean {
+export function isNotFoundError(error: unknown): boolean {
   const graphError =
     error instanceof GraphApiError ? error : new GraphApiError(error);
   return graphError.category === "NotFound";
 }
 
-export function isThrottlingError(error: any): boolean {
+export function isThrottlingError(error: unknown): boolean {
   const graphError =
     error instanceof GraphApiError ? error : new GraphApiError(error);
   return graphError.category === "Throttling";
 }
 
-export function createUserFriendlyError(error: any, context?: string): string {
+export function createUserFriendlyError(
+  error: unknown,
+  context?: string,
+): string {
   const graphError =
     error instanceof GraphApiError ? error : new GraphApiError(error, context);
 

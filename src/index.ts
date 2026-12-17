@@ -20,7 +20,11 @@ import { bootstrap, prewarmAuth } from "./core/bootstrap.js";
 import { resetGraphClient } from "./graph/client.js";
 import { createUserFriendlyError } from "./graph/error-handler.js";
 import { toolErrorResponse } from "./graph/contracts.js";
-import { getToolRegistry, ToolHandler } from "./tools/registry.js";
+import {
+  getToolRegistry,
+  ToolHandler,
+  ToolResult,
+} from "./tools/registry.js";
 
 class McpOneDriveSharePointServer {
   private server: Server;
@@ -88,7 +92,10 @@ class McpOneDriveSharePointServer {
     }
   }
 
-  private async handleToolCall(toolName: string, args: any): Promise<any> {
+  private async handleToolCall(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
     const handlers = this.getAllHandlers();
     const handler = handlers[toolName];
 

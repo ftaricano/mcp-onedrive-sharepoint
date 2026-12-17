@@ -5,10 +5,54 @@
 
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { getGraphClient } from "../../graph/client.js";
-import { User, Drive, Site, GraphResponse } from "../../graph/models.js";
+import {
+  BatchRequest,
+  BatchResponse,
+  Drive,
+  DriveItem,
+  GraphResponse,
+  User,
+} from "../../graph/models.js";
 import { jsonTextResponse, toolErrorResponse } from "../../graph/contracts.js";
 import { escapeODataString } from "../../graph/resource-resolver.js";
 import { resolveRequiredSharePointSite } from "../../sharepoint/site-resolver.js";
+
+type UtilityToolArgs = Record<string, unknown>;
+
+interface ExtendedUser extends User {
+  officeLocation?: string;
+  mobilePhone?: string;
+  businessPhones?: string[];
+  preferredLanguage?: string;
+  country?: string;
+  city?: string;
+  companyName?: string;
+}
+
+interface SearchHitResource {
+  "@odata.type"?: string;
+  id?: string;
+  name?: string;
+  displayName?: string;
+  webUrl?: string;
+  lastModifiedDateTime?: string;
+  size?: number;
+  file?: { mimeType?: string };
+  folder?: { childCount?: number };
+}
+
+interface SearchHit {
+  summary?: string;
+  resource: SearchHitResource;
+}
+
+interface SearchApiResponse {
+  value?: Array<{
+    hitsContainers?: Array<{
+      hits?: SearchHit[];
+    }>;
+  }>;
+}
 
 type UtilityDependencies = {
   getGraphClient: typeof getGraphClient;
@@ -53,16 +97,19 @@ export const healthCheck: Tool = {
   },
 };
 
-export async function handleHealthCheck(args: any) {
+export async function handleHealthCheck(args: UtilityToolArgs) {
   try {
-    const { includeUserInfo = true, includeDriveInfo = true } = args;
+    const includeUserInfo =
+      typeof args.includeUserInfo === "boolean" ? args.includeUserInfo : true;
+    const includeDriveInfo =
+      typeof args.includeDriveInfo === "boolean" ? args.includeDriveInfo : true;
     const client = utilityDependencies.getGraphClient();
     const auth = await utilityDependencies.getAuthInstance();
 
     // Check authentication status
     const isAuthenticated = await auth.isAuthenticated();
 
-    const healthStatus: any = {
+    const healthStatus: Record<string, unknown> = {
       server: "MCP OneDrive/SharePoint Server",
       version: "1.0.0",
       status: "healthy",
@@ -162,33 +209,36 @@ export const getUserProfile: Tool = {
   },
 };
 
-export async function handleGetUserProfile(args: any) {
+export async function handleGetUserProfile(args: UtilityToolArgs) {
   try {
     const client = getGraphClient();
-    const { includeManager = false, includePhoto = false } = args;
+    const includeManager =
+      typeof args.includeManager === "boolean" ? args.includeManager : false;
+    const includePhoto =
+      typeof args.includePhoto === "boolean" ? args.includePhoto : false;
 
     // Get user profile
-    const userResponse = await client.get<User>("/me");
+    const userResponse = await client.get<ExtendedUser>("/me");
 
     if (!userResponse.success || !userResponse.data) {
       throw new Error("Failed to retrieve user profile");
     }
 
     const user = userResponse.data;
-    const profile: any = {
+    const profile: Record<string, unknown> = {
       id: user.id,
       displayName: user.displayName,
       mail: user.mail,
       userPrincipalName: user.userPrincipalName,
       jobTitle: user.jobTitle,
       department: user.department,
-      officeLocation: (user as any).officeLocation,
-      mobilePhone: (user as any).mobilePhone,
-      businessPhones: (user as any).businessPhones,
-      preferredLanguage: (user as any).preferredLanguage,
-      country: (user as any).country,
-      city: (user as any).city,
-      companyName: (user as any).companyName,
+      officeLocation: user.officeLocation,
+      mobilePhone: user.mobilePhone,
+      businessPhones: user.businessPhones,
+      preferredLanguage: user.preferredLanguage,
+      country: user.country,
+      city: user.city,
+      companyName: user.companyName,
     };
 
     // Include manager information if requested
@@ -203,7 +253,7 @@ export async function handleGetUserProfile(args: any) {
             jobTitle: managerResponse.data.jobTitle,
           };
         }
-      } catch (error) {
+      } catch {
         profile.manager = null;
       }
     }
@@ -211,14 +261,14 @@ export async function handleGetUserProfile(args: any) {
     // Include photo metadata if requested
     if (includePhoto) {
       try {
-        const photoResponse = await client.get<any>("/me/photo/$value");
+        const photoResponse = await client.get<unknown>("/me/photo/$value");
         if (photoResponse.success) {
           profile.photo = {
             hasPhoto: true,
             size: "Available",
           };
         }
-      } catch (error) {
+      } catch {
         profile.photo = {
           hasPhoto: false,
         };
@@ -272,13 +322,23 @@ export const listDrives: Tool = {
   },
 };
 
-export async function handleListDrives(args: any) {
+export async function handleListDrives(args: UtilityToolArgs) {
   try {
     const client = getGraphClient();
-    const { includeQuota = true, driveType = "all", limit = 50 } = args;
+    const includeQuota =
+      typeof args.includeQuota === "boolean" ? args.includeQuota : true;
+    const driveType =
+      typeof args.driveType === "string" ? args.driveType : "all";
+    const limit = typeof args.limit === "number" ? args.limit : 50;
+    const site = typeof args.site === "string" ? args.site : undefined;
+    const siteId = typeof args.siteId === "string" ? args.siteId : undefined;
+    const siteUrl = typeof args.siteUrl === "string" ? args.siteUrl : undefined;
 
-    if (args.site || args.siteId || args.siteUrl) {
-      const resolvedSite = await resolveRequiredSharePointSite(args, client);
+    if (site || siteId || siteUrl) {
+      const resolvedSite = await resolveRequiredSharePointSite(
+        { site, siteId, siteUrl },
+        client,
+      );
       const driveEndpoint = resolvedSite.driveId
         ? `/drives/${resolvedSite.driveId}`
         : `/sites/${resolvedSite.siteId}/drive`;
@@ -291,7 +351,7 @@ export async function handleListDrives(args: any) {
       }
 
       const drive = driveResponse.data;
-      const driveInfo: any = {
+      const driveInfo: Record<string, unknown> = {
         id: drive.id,
         name: drive.name,
         driveType: drive.driveType,
@@ -353,7 +413,7 @@ export async function handleListDrives(args: any) {
 
     // Get all other drives
     const drivesEndpoint = "/me/drives";
-    const params: any = {
+    const params: Record<string, string> = {
       $top: limit.toString(),
     };
 
@@ -367,7 +427,7 @@ export async function handleListDrives(args: any) {
     );
 
     if (drivesResponse.success && drivesResponse.data) {
-      const additionalDrives = (drivesResponse.data as any).value || [];
+      const additionalDrives = drivesResponse.data.value || [];
       // Avoid duplicates (personal drive might be included in both calls)
       const existingIds = new Set(drives.map((d) => d.id));
       additionalDrives.forEach((drive: Drive) => {
@@ -381,7 +441,7 @@ export async function handleListDrives(args: any) {
       driveCount: drives.length,
       filterType: driveType,
       drives: drives.map((drive: Drive) => {
-        const driveInfo: any = {
+        const driveInfo: Record<string, unknown> = {
           id: drive.id,
           name: drive.name,
           driveType: drive.driveType,
@@ -463,15 +523,18 @@ export const globalSearch: Tool = {
   },
 };
 
-export async function handleGlobalSearch(args: any) {
+export async function handleGlobalSearch(args: UtilityToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      query,
-      entityTypes = ["driveItem"],
-      limit = 20,
-      includeSummary = true,
-    } = args;
+    const query = typeof args.query === "string" ? args.query : "";
+    const entityTypes = Array.isArray(args.entityTypes)
+      ? args.entityTypes.filter(
+          (item): item is string => typeof item === "string",
+        )
+      : ["driveItem"];
+    const limit = typeof args.limit === "number" ? args.limit : 20;
+    const includeSummary =
+      typeof args.includeSummary === "boolean" ? args.includeSummary : true;
 
     // Try Microsoft Search API first
     try {
@@ -489,21 +552,26 @@ export async function handleGlobalSearch(args: any) {
         })),
       };
 
-      const searchResponse = await client.post<any>(
+      const searchResponse = await client.post<SearchApiResponse>(
         "/search/query",
         searchRequest,
       );
 
       if (searchResponse.success && searchResponse.data) {
         const responses = searchResponse.data.value || [];
-        const results: any = {
+        const results: {
+          query: string;
+          entityTypes: string[];
+          totalResults: number;
+          results: Record<string, Array<Record<string, unknown>>>;
+        } = {
           query,
           entityTypes,
           totalResults: 0,
           results: {},
         };
 
-        responses.forEach((response: any) => {
+        responses.forEach((response) => {
           const hits = response.hitsContainers?.[0]?.hits || [];
           const entityType =
             response.hitsContainers?.[0]?.hits?.[0]?.resource?.[
@@ -511,9 +579,9 @@ export async function handleGlobalSearch(args: any) {
             ] || "unknown";
 
           results.totalResults += hits.length;
-          results.results[entityType] = hits.map((hit: any) => {
+          results.results[entityType] = hits.map((hit: SearchHit) => {
             const resource = hit.resource;
-            const result: any = {
+            const result: Record<string, unknown> = {
               id: resource.id,
               name: resource.name || resource.displayName,
               webUrl: resource.webUrl,
@@ -539,13 +607,13 @@ export async function handleGlobalSearch(args: any) {
 
         return jsonTextResponse(results);
       }
-    } catch (searchError) {
+    } catch {
       // Fall back to drive search if Microsoft Search fails
     }
 
     // Fallback: Search in personal OneDrive
     const fallbackEndpoint = `/me/drive/search(q='${encodeURIComponent(escapeODataString(query))}')`;
-    const fallbackResponse = await client.get<GraphResponse<any>>(
+    const fallbackResponse = await client.get<GraphResponse<DriveItem>>(
       fallbackEndpoint,
       {
         $top: limit.toString(),
@@ -553,13 +621,13 @@ export async function handleGlobalSearch(args: any) {
     );
 
     if (fallbackResponse.success && fallbackResponse.data) {
-      const items = (fallbackResponse.data as any).value || [];
+      const items = fallbackResponse.data.value || [];
 
       const results = {
         query,
         searchType: "fallback_onedrive_only",
         totalResults: items.length,
-        results: items.map((item: any) => ({
+        results: items.map((item: DriveItem) => ({
           id: item.id,
           name: item.name,
           type: item.file ? "file" : "folder",
@@ -630,10 +698,14 @@ export const batchOperations: Tool = {
   },
 };
 
-export async function handleBatchOperations(args: any) {
+export async function handleBatchOperations(args: UtilityToolArgs) {
   try {
     const client = getGraphClient();
-    const { requests, continueOnError = true } = args;
+    const requests = Array.isArray(args.requests)
+      ? (args.requests as BatchRequest[])
+      : undefined;
+    const continueOnError =
+      typeof args.continueOnError === "boolean" ? args.continueOnError : true;
 
     if (!requests || requests.length === 0) {
       throw new Error("At least one request is required");
@@ -647,31 +719,33 @@ export async function handleBatchOperations(args: any) {
 
     if (response.success && response.data) {
       const batchResponses = response.data;
-
-      const result: any = {
-        batchSize: requests.length,
-        continueOnError,
-        timestamp: new Date().toISOString(),
-        responses: batchResponses.map((batchResponse: any) => ({
+      const mappedResponses = batchResponses.map(
+        (batchResponse: BatchResponse) => ({
           id: batchResponse.id,
           status: batchResponse.status,
           success: batchResponse.status >= 200 && batchResponse.status < 300,
           body: batchResponse.body,
           headers: batchResponse.headers,
-        })),
-      };
+        }),
+      );
 
       // Calculate summary statistics
-      const successCount = result.responses.filter(
-        (r: any) => r.success,
-      ).length;
-      const failureCount = result.responses.length - successCount;
+      const successCount = mappedResponses.filter((r) => r.success).length;
+      const failureCount = mappedResponses.length - successCount;
 
-      result.summary = {
-        totalRequests: result.responses.length,
-        successful: successCount,
-        failed: failureCount,
-        successRate: Math.round((successCount / result.responses.length) * 100),
+      const result = {
+        batchSize: requests.length,
+        continueOnError,
+        timestamp: new Date().toISOString(),
+        responses: mappedResponses,
+        summary: {
+          totalRequests: mappedResponses.length,
+          successful: successCount,
+          failed: failureCount,
+          successRate: Math.round(
+            (successCount / mappedResponses.length) * 100,
+          ),
+        },
       };
 
       return jsonTextResponse(result);

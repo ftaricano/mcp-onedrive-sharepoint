@@ -18,7 +18,7 @@ registerGraphClientTestLifecycle();
 
 test("advanced_share covers itemPath payload composition including owner role and optional fields", async () => {
   const mock = createMockGraphClient({
-    post: async (endpoint: string, data?: any) => {
+    post: async (endpoint: string, data?: unknown) => {
       assert.equal(
         endpoint,
         "/sites/site-1/drive/root:/Docs/report.docx:/invite",
@@ -50,7 +50,7 @@ test("advanced_share covers itemPath payload composition including owner role an
       };
     },
   });
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleAdvancedShare({
     itemPath: "Docs/report.docx",
@@ -63,7 +63,7 @@ test("advanced_share covers itemPath payload composition including owner role an
     expirationDateTime: "2026-05-01T00:00:00.000Z",
     retainInheritedPermissions: false,
   })) as ToolEnvelope;
-  const payload = parsePayload<any>(response);
+  const payload = parsePayload(response);
 
   assert.equal(payload.success, true);
   assert.equal(payload.permissions[0].grantedTo, "owner@example.com");
@@ -102,18 +102,18 @@ test("manage_permissions covers list, update, revoke, and invalid action branche
       };
     },
   });
-  __setGraphClientInstanceForTests(listMock.client as any);
+  __setGraphClientInstanceForTests(listMock.client);
 
   let response = (await handleManagePermissions({
     itemId: "item-1",
     action: "list",
   })) as ToolEnvelope;
-  let payload = parsePayload<any>(response);
+  let payload = parsePayload(response);
   assert.equal(payload.permissionCount, 1);
   assert.equal(payload.permissions[0].grantedTo.user.email, "user@example.com");
 
   const updateMock = createMockGraphClient({
-    patch: async (endpoint: string, data?: any) => {
+    patch: async (endpoint: string, data?: unknown) => {
       assert.equal(
         endpoint,
         "/sites/site-1/drive/root:/Docs/report.docx:/permissions/perm-1",
@@ -122,7 +122,7 @@ test("manage_permissions covers list, update, revoke, and invalid action branche
       return { success: true, data: { id: "perm-1", roles: ["read"] } };
     },
   });
-  __setGraphClientInstanceForTests(updateMock.client as any);
+  __setGraphClientInstanceForTests(updateMock.client);
 
   response = (await handleManagePermissions({
     itemPath: "Docs/report.docx",
@@ -131,7 +131,7 @@ test("manage_permissions covers list, update, revoke, and invalid action branche
     permissionId: "perm-1",
     newRoles: ["read"],
   })) as ToolEnvelope;
-  payload = parsePayload<any>(response);
+  payload = parsePayload(response);
   assert.equal(payload.success, true);
   assert.deepEqual(payload.newRoles, ["read"]);
 
@@ -141,19 +141,19 @@ test("manage_permissions covers list, update, revoke, and invalid action branche
       return { success: true };
     },
   });
-  __setGraphClientInstanceForTests(revokeMock.client as any);
+  __setGraphClientInstanceForTests(revokeMock.client);
 
   response = (await handleManagePermissions({
     itemId: "item-1",
     action: "revoke",
     permissionId: "perm-9",
   })) as ToolEnvelope;
-  payload = parsePayload<any>(response);
+  payload = parsePayload(response);
   assert.equal(payload.success, true);
   assert.equal(payload.permissionId, "perm-9");
 
   const invalidMock = createMockGraphClient();
-  __setGraphClientInstanceForTests(invalidMock.client as any);
+  __setGraphClientInstanceForTests(invalidMock.client);
 
   response = (await handleManagePermissions({
     itemId: "item-1",
@@ -194,14 +194,14 @@ test("check_user_access merges direct, shared-link, and inherited roles", async 
       };
     },
   });
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleCheckUserAccess({
     itemId: "item-1",
     userEmail: "member@example.com",
     includeInherited: true,
   })) as ToolEnvelope;
-  const payload = parsePayload<any>(response);
+  const payload = parsePayload(response);
 
   assert.equal(payload.hasAccess, true);
   assert.deepEqual(payload.effectiveRoles.sort(), ["owner", "read", "write"]);

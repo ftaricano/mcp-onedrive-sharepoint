@@ -11,6 +11,83 @@ import { createUserFriendlyError } from "../../graph/error-handler.js";
 import { getDriveRootEndpoint } from "../../graph/resource-resolver.js";
 import { resolveDriveTargetContext } from "../../sharepoint/site-resolver.js";
 
+type AnalyticsToolArgs = Record<string, unknown>;
+
+interface LargeFileEntry {
+  id: string;
+  name: string;
+  size: number;
+  sizeMB: number;
+  lastModified: string;
+  webUrl: string;
+}
+
+interface OldFileEntry {
+  id: string;
+  name: string;
+  size?: number;
+  lastModified: string;
+  daysSinceModified: number;
+  webUrl: string;
+}
+
+interface DuplicateFileEntry {
+  id: string;
+  name: string;
+  size?: number;
+  path?: string;
+  lastModified: string;
+}
+
+interface VersionedFileEntry {
+  id: string;
+  name: string;
+  currentSize?: number;
+  versionCount: number;
+  totalVersionSize: number;
+  oldestVersion?: string;
+}
+
+interface FileTypeStats {
+  count: number;
+  size: number;
+}
+
+interface AnalyticsSummaryData {
+  totalSize: number;
+  fileCount: number;
+  folderCount: number;
+  largeFiles: LargeFileEntry[];
+  oldFiles: OldFileEntry[];
+  fileTypes: Record<string, FileTypeStats>;
+  duplicates: Map<string, DuplicateFileEntry[]>;
+  versionedFiles: VersionedFileEntry[];
+}
+
+interface DriveItemVersion {
+  id: string;
+  version?: string;
+  size?: number;
+  lastModifiedDateTime: string;
+  lastModifiedBy?: {
+    user?: {
+      displayName?: string;
+    };
+  };
+}
+
+function optStr(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+function optBool(v: unknown, def: boolean): boolean {
+  return typeof v === "boolean" ? v : def;
+}
+
+function optNum(v: unknown, def: number): number {
+  return typeof v === "number" ? v : def;
+}
+
 // Tool 1: Storage analytics
 export const storageAnalytics: Tool = {
   name: "storage_analytics",
@@ -78,28 +155,33 @@ export const storageAnalytics: Tool = {
   },
 };
 
-export async function handleStorageAnalytics(args: any) {
+export async function handleStorageAnalytics(args: AnalyticsToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      analysisType = "summary",
-      path = "",
-      thresholds = { largeFileSize: 100, oldFileDays: 365 },
-      includeVersions = false,
-    } = args;
+    const analysisType = optStr(args.analysisType) ?? "summary";
+    const path = optStr(args.path) ?? "";
+    const rawThresholds =
+      args.thresholds && typeof args.thresholds === "object"
+        ? (args.thresholds as Record<string, unknown>)
+        : {};
+    const thresholds = {
+      largeFileSize: optNum(rawThresholds.largeFileSize, 100),
+      oldFileDays: optNum(rawThresholds.oldFileDays, 365),
+    };
+    const includeVersions = optBool(args.includeVersions, false);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
 
     const driveRoot = getDriveRootEndpoint({ siteId, driveId });
 
-    const results: any = {
+    const results: Record<string, unknown> = {
       analysisType,
       timestamp: new Date().toISOString(),
       path: path || "root",
@@ -139,16 +221,16 @@ export async function handleStorageAnalytics(args: any) {
     const analyzeItems = async (
       endpoint: string,
       depth: number = 0,
-    ): Promise<any> => {
-      const analytics = {
+    ): Promise<AnalyticsSummaryData> => {
+      const analytics: AnalyticsSummaryData = {
         totalSize: 0,
         fileCount: 0,
         folderCount: 0,
-        largeFiles: [] as any[],
-        oldFiles: [] as any[],
-        fileTypes: {} as Record<string, { count: number; size: number }>,
-        duplicates: new Map<string, any[]>(),
-        versionedFiles: [] as any[],
+        largeFiles: [],
+        oldFiles: [],
+        fileTypes: {},
+        duplicates: new Map<string, DuplicateFileEntry[]>(),
+        versionedFiles: [],
       };
 
       const response = await client.get<GraphResponse<DriveItem>>(endpoint, {
@@ -161,7 +243,7 @@ export async function handleStorageAnalytics(args: any) {
         return analytics;
       }
 
-      const items = (response.data as any).value || [];
+      const items = response.data.value || [];
       const now = Date.now();
       const oldThreshold = now - thresholds.oldFileDays * 24 * 60 * 60 * 1000;
       const largeSizeThreshold = thresholds.largeFileSize * 1024 * 1024;
@@ -226,12 +308,15 @@ export async function handleStorageAnalytics(args: any) {
             try {
               const versionsEndpoint = `${driveRoot}/items/${item.id}/versions`;
 
-              const versionsResponse = await client.get<any>(versionsEndpoint);
+              const versionsResponse =
+                await client.get<GraphResponse<DriveItemVersion>>(
+                  versionsEndpoint,
+                );
               if (versionsResponse.success && versionsResponse.data) {
-                const versions = (versionsResponse.data as any).value || [];
+                const versions = versionsResponse.data.value || [];
                 if (versions.length > 1) {
                   const versionSizes = versions.reduce(
-                    (sum: number, v: any) => sum + (v.size || 0),
+                    (sum: number, v: DriveItemVersion) => sum + (v.size || 0),
                     0,
                   );
                   analytics.versionedFiles.push({
@@ -245,7 +330,7 @@ export async function handleStorageAnalytics(args: any) {
                   });
                 }
               }
-            } catch (versionError) {
+            } catch {
               // Skip version analysis for this file
             }
           }
@@ -274,8 +359,8 @@ export async function handleStorageAnalytics(args: any) {
               if (!analytics.fileTypes[ext]) {
                 analytics.fileTypes[ext] = { count: 0, size: 0 };
               }
-              analytics.fileTypes[ext].count += (data as any).count;
-              analytics.fileTypes[ext].size += (data as any).size;
+              analytics.fileTypes[ext].count += data.count;
+              analytics.fileTypes[ext].size += data.size;
             }
 
             // Merge duplicates
@@ -307,9 +392,9 @@ export async function handleStorageAnalytics(args: any) {
           largeFilesCount: analytics.largeFiles.length,
           oldFilesCount: analytics.oldFiles.length,
           topFileTypes: Object.entries(analytics.fileTypes)
-            .sort((a: [string, any], b: [string, any]) => b[1].size - a[1].size)
+            .sort((a, b) => b[1].size - a[1].size)
             .slice(0, 10)
-            .map(([ext, data]: [string, any]) => ({
+            .map(([ext, data]) => ({
               extension: ext,
               count: data.count,
               totalSizeMB: Math.round(data.size / (1024 * 1024)),
@@ -320,57 +405,51 @@ export async function handleStorageAnalytics(args: any) {
       case "detailed":
         results.detailed = {
           ...analytics,
-          duplicates: Array.from<[string, any[]]>(
-            analytics.duplicates.entries(),
-          )
-            .filter(([_, files]: [string, any[]]) => files.length > 1)
-            .map(([key, files]: [string, any[]]) => ({
+          duplicates: Array.from(analytics.duplicates.entries())
+            .filter(([, files]) => files.length > 1)
+            .map(([key, files]) => ({
               key,
               count: files.length,
-              totalSize: files[0].size * files.length,
+              totalSize: (files[0].size || 0) * files.length,
               files,
             })),
         };
         break;
 
-      case "duplicates":
-        const duplicates = Array.from<[string, any[]]>(
-          analytics.duplicates.entries(),
-        )
-          .filter(([_, files]: [string, any[]]) => files.length > 1)
-          .map(([key, files]: [string, any[]]) => ({
+      case "duplicates": {
+        const duplicates = Array.from(analytics.duplicates.entries())
+          .filter(([, files]) => files.length > 1)
+          .map(([, files]) => ({
             name: files[0].name,
             duplicateCount: files.length,
             sizeEach: files[0].size,
-            totalWastedSpace: files[0].size * (files.length - 1),
-            locations: files.map((f: any) => ({
+            totalWastedSpace: (files[0].size || 0) * (files.length - 1),
+            locations: files.map((f) => ({
               id: f.id,
               path: f.path,
               lastModified: f.lastModified,
             })),
           }))
-          .sort((a: any, b: any) => b.totalWastedSpace - a.totalWastedSpace);
+          .sort((a, b) => b.totalWastedSpace - a.totalWastedSpace);
 
         results.duplicates = {
           totalDuplicateSets: duplicates.length,
           totalWastedSpace: duplicates.reduce(
-            (sum: number, d: any) => sum + d.totalWastedSpace,
+            (sum, d) => sum + d.totalWastedSpace,
             0,
           ),
           duplicates: duplicates.slice(0, 50), // Top 50 duplicates
         };
         break;
+      }
 
       case "large_files":
         results.largeFiles = {
           threshold: thresholds.largeFileSize,
           count: analytics.largeFiles.length,
-          totalSize: analytics.largeFiles.reduce(
-            (sum: number, f: any) => sum + f.size,
-            0,
-          ),
+          totalSize: analytics.largeFiles.reduce((sum, f) => sum + f.size, 0),
           files: analytics.largeFiles
-            .sort((a: any, b: any) => b.size - a.size)
+            .sort((a, b) => b.size - a.size)
             .slice(0, 100), // Top 100 large files
         };
         break;
@@ -380,34 +459,35 @@ export async function handleStorageAnalytics(args: any) {
           thresholdDays: thresholds.oldFileDays,
           count: analytics.oldFiles.length,
           totalSize: analytics.oldFiles.reduce(
-            (sum: number, f: any) => sum + (f.size || 0),
+            (sum, f) => sum + (f.size || 0),
             0,
           ),
           files: analytics.oldFiles
-            .sort((a: any, b: any) => b.daysSinceModified - a.daysSinceModified)
+            .sort((a, b) => b.daysSinceModified - a.daysSinceModified)
             .slice(0, 100), // Top 100 old files
         };
         break;
 
-      case "file_types":
+      case "file_types": {
         const sortedTypes = Object.entries(analytics.fileTypes)
-          .map(([ext, data]: [string, any]) => ({
+          .map(([ext, data]) => ({
             extension: ext,
             count: data.count,
             totalSize: data.size,
             totalSizeMB: Math.round(data.size / (1024 * 1024)),
             averageSizeMB: Math.round(data.size / data.count / (1024 * 1024)),
           }))
-          .sort((a: any, b: any) => b.totalSize - a.totalSize);
+          .sort((a, b) => b.totalSize - a.totalSize);
 
         results.fileTypes = {
           totalTypes: sortedTypes.length,
           topBySize: sortedTypes.slice(0, 20),
           topByCount: [...sortedTypes]
-            .sort((a: any, b: any) => b.count - a.count)
+            .sort((a, b) => b.count - a.count)
             .slice(0, 20),
         };
         break;
+      }
     }
 
     // Add version analysis if included
@@ -415,11 +495,11 @@ export async function handleStorageAnalytics(args: any) {
       results.versions = {
         filesWithVersions: analytics.versionedFiles.length,
         totalVersionSpace: analytics.versionedFiles.reduce(
-          (sum: number, f: any) => sum + f.totalVersionSize,
+          (sum, f) => sum + f.totalVersionSize,
           0,
         ),
         topVersionedFiles: analytics.versionedFiles
-          .sort((a: any, b: any) => b.totalVersionSize - a.totalVersionSize)
+          .sort((a, b) => b.totalVersionSize - a.totalVersionSize)
           .slice(0, 20),
       };
     }
@@ -487,23 +567,21 @@ export const versionManagement: Tool = {
   },
 };
 
-export async function handleVersionManagement(args: any) {
+export async function handleVersionManagement(args: AnalyticsToolArgs) {
   try {
     const client = getGraphClient();
-    const {
-      itemId,
-      itemPath,
-      action = "list",
-      versionId,
-      keepVersions = 5,
-      compareVersionId,
-    } = args;
+    const itemId = optStr(args.itemId);
+    const itemPath = optStr(args.itemPath);
+    const action = optStr(args.action) ?? "list";
+    const versionId = optStr(args.versionId);
+    const keepVersions = optNum(args.keepVersions, 5);
+    const compareVersionId = optStr(args.compareVersionId);
     const { siteId, driveId } = await resolveDriveTargetContext(
       {
-        site: args.site,
-        siteId: args.siteId,
-        siteUrl: args.siteUrl,
-        driveId: args.driveId,
+        site: optStr(args.site),
+        siteId: optStr(args.siteId),
+        siteUrl: optStr(args.siteUrl),
+        driveId: optStr(args.driveId),
       },
       client,
     );
@@ -532,10 +610,11 @@ export async function handleVersionManagement(args: any) {
     switch (action) {
       case "list": {
         const versionsEndpoint = `${baseEndpoint}/versions`;
-        const response = await client.get<any>(versionsEndpoint);
+        const response =
+          await client.get<GraphResponse<DriveItemVersion>>(versionsEndpoint);
 
         if (response.success && response.data) {
-          const versions = (response.data as any).value || [];
+          const versions = response.data.value || [];
 
           // Get current item info
           const currentResponse = await client.get<DriveItem>(baseEndpoint);
@@ -551,10 +630,10 @@ export async function handleVersionManagement(args: any) {
             },
             versionCount: versions.length,
             totalVersionSize: versions.reduce(
-              (sum: number, v: any) => sum + (v.size || 0),
+              (sum: number, v: DriveItemVersion) => sum + (v.size || 0),
               0,
             ),
-            versions: versions.map((v: any) => ({
+            versions: versions.map((v: DriveItemVersion) => ({
               id: v.id,
               version: v.version,
               size: v.size,
@@ -616,25 +695,31 @@ export async function handleVersionManagement(args: any) {
         }
 
         const versionsEndpoint = `${baseEndpoint}/versions`;
-        const listResponse = await client.get<any>(versionsEndpoint);
+        const listResponse =
+          await client.get<GraphResponse<DriveItemVersion>>(versionsEndpoint);
 
         if (!listResponse.success || !listResponse.data) {
           throw new Error("Failed to get versions");
         }
 
-        const versions = (listResponse.data as any).value || [];
+        const versions = listResponse.data.value || [];
 
         // Sort versions by date (newest first)
         versions.sort(
-          (a: any, b: any) =>
+          (a: DriveItemVersion, b: DriveItemVersion) =>
             new Date(b.lastModifiedDateTime).getTime() -
             new Date(a.lastModifiedDateTime).getTime(),
         );
 
         // Keep only the specified number of versions
         const versionsToDelete = versions.slice(keepVersions);
-        const deletedVersions: any[] = [];
-        const failedDeletions: any[] = [];
+        const deletedVersions: Array<{
+          id: string;
+          version?: string;
+          size?: number;
+          lastModified: string;
+        }> = [];
+        const failedDeletions: Array<{ id: string; error: string }> = [];
 
         for (const version of versionsToDelete) {
           if (version.id === "current") continue; // Skip current version
@@ -684,11 +769,18 @@ export async function handleVersionManagement(args: any) {
 
         // Get both versions
         const [version1Response, version2Response] = await Promise.all([
-          client.get<any>(`${baseEndpoint}/versions/${versionId}`),
-          client.get<any>(`${baseEndpoint}/versions/${compareVersionId}`),
+          client.get<DriveItemVersion>(`${baseEndpoint}/versions/${versionId}`),
+          client.get<DriveItemVersion>(
+            `${baseEndpoint}/versions/${compareVersionId}`,
+          ),
         ]);
 
-        if (!version1Response.success || !version2Response.success) {
+        if (
+          !version1Response.success ||
+          !version1Response.data ||
+          !version2Response.success ||
+          !version2Response.data
+        ) {
           throw new Error("Failed to get versions for comparison");
         }
 

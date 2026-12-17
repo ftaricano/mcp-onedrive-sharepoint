@@ -90,7 +90,7 @@ test("sync_folder covers upload conflict resolution branches", async () => {
         }),
         uploadFile: async () => ({ success: true, data: { id: "uploaded-1" } }),
       });
-      __setGraphClientInstanceForTests(mock.client as any);
+      __setGraphClientInstanceForTests(mock.client);
 
       const response = (await handleSyncFolder({
         localPath,
@@ -98,7 +98,7 @@ test("sync_folder covers upload conflict resolution branches", async () => {
         direction: "upload",
         conflictResolution: scenario.conflictResolution,
       })) as ToolEnvelope;
-      const payload = parsePayload<any>(response);
+      const payload = parsePayload(response);
 
       assert.equal(response.isError, undefined, scenario.name);
       assert.equal(
@@ -122,10 +122,10 @@ test("sync_folder covers upload conflict resolution branches", async () => {
           mock.methodCalls("uploadFile")[0].args;
         if (scenario.conflictResolution === "rename") {
           assert.match(
-            uploadEndpoint,
+            String(uploadEndpoint),
             /^\/me\/drive\/root:\/Docs\/report_local_\d+\.txt:\/content$/,
           );
-          assert.match(uploadName, /^report_local_\d+\.txt$/);
+          assert.match(String(uploadName), /^report_local_\d+\.txt$/);
           assert.deepEqual(options, { conflictBehavior: "rename" });
         } else {
           assert.equal(
@@ -213,7 +213,7 @@ test("sync_folder covers download conflict resolution branches", async () => {
           data: Buffer.from("remote-buffer"),
         }),
       });
-      __setGraphClientInstanceForTests(mock.client as any);
+      __setGraphClientInstanceForTests(mock.client);
 
       const response = (await handleSyncFolder({
         localPath,
@@ -221,7 +221,7 @@ test("sync_folder covers download conflict resolution branches", async () => {
         direction: "download",
         conflictResolution: scenario.conflictResolution,
       })) as ToolEnvelope;
-      const payload = parsePayload<any>(response);
+      const payload = parsePayload(response);
 
       assert.equal(response.isError, undefined, scenario.name);
       assert.equal(
@@ -284,7 +284,7 @@ test("sync_folder honors includePatterns and excludePatterns", async () => {
       get: async () => ({ success: true, data: { value: [] } }),
       uploadFile: async () => ({ success: true, data: { id: "uploaded" } }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleSyncFolder({
       localPath,
@@ -293,16 +293,18 @@ test("sync_folder honors includePatterns and excludePatterns", async () => {
       includePatterns: ["*.xlsx", "*.tmp"],
       excludePatterns: ["*.tmp"],
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(payload.summary.uploaded, 1);
     assert.equal(mock.methodCalls("uploadFile").length, 1);
     assert.equal(mock.methodCalls("uploadFile")[0].args[2], "report.xlsx");
     assert.deepEqual(
-      payload.details.skipped.map((entry: any) => ({
-        name: entry.name,
-        reason: entry.reason,
-      })),
+      payload.details.skipped.map(
+        (entry: { name: string; reason: string }) => ({
+          name: entry.name,
+          reason: entry.reason,
+        }),
+      ),
       [
         { name: "notes.txt", reason: "Not in include pattern" },
         { name: "skip.tmp", reason: "In exclude pattern" },
@@ -315,7 +317,7 @@ test("sync_folder honors includePatterns and excludePatterns", async () => {
 
 test("sync_folder returns error when upload localPath does not exist", async () => {
   const mock = createMockGraphClient();
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleSyncFolder({
     localPath: "/tmp/path-that-does-not-exist-for-upload",
@@ -353,14 +355,14 @@ test("sync_folder creates local directory for download when missing", async () =
         data: Buffer.from("remote"),
       }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleSyncFolder({
       localPath,
       remotePath: "Docs",
       direction: "download",
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(response.isError, undefined);
     assert.equal(existsSync(localPath), true);
@@ -406,7 +408,7 @@ test("sync_folder deletes local and remote orphans when requested", async () => 
       }),
       delete: async () => ({ success: true }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleSyncFolder({
       localPath,
@@ -415,7 +417,7 @@ test("sync_folder deletes local and remote orphans when requested", async () => 
       deleteOrphans: true,
       conflictResolution: "remote",
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(response.isError, undefined);
     assert.equal(existsSync(path.join(localPath, "local-only.txt")), false);
@@ -427,7 +429,10 @@ test("sync_folder deletes local and remote orphans when requested", async () => 
     );
     assert.deepEqual(
       payload.details.deleted
-        .map((entry: any) => `${entry.location}:${entry.name}`)
+        .map(
+          (entry: { location: string; name: string }) =>
+            `${entry.location}:${entry.name}`,
+        )
         .sort(),
       [
         "local:local-folder-only",
@@ -459,7 +464,7 @@ test("batch_file_operations covers successful operation branches sequentially", 
       post: async () => ({ success: true, data: { job: "copy-1" } }),
       delete: async () => ({ success: true }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleBatchFileOperations({
       operations: [
@@ -490,7 +495,7 @@ test("batch_file_operations covers successful operation branches sequentially", 
         { operation: "rename", itemId: "rename-id", newName: "renamed.txt" },
       ],
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(payload.success, true);
     assert.deepEqual(payload.summary, {
@@ -538,7 +543,7 @@ test("batch_file_operations covers successful operation branches sequentially", 
       ],
     );
     assert.deepEqual(
-      payload.results.map((result: any) => result.status),
+      payload.results.map((result: { status: string }) => result.status),
       [
         "completed",
         "completed",
@@ -564,7 +569,7 @@ test("batch_file_operations handles unknown operation and continues when stopOnE
     const mock = createMockGraphClient({
       uploadFile: async () => ({ success: true, data: { id: "uploaded-1" } }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleBatchFileOperations({
       operations: [
@@ -582,7 +587,7 @@ test("batch_file_operations handles unknown operation and continues when stopOnE
       ],
       stopOnError: false,
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(payload.success, false);
     assert.equal(payload.summary.total, 3);
@@ -606,7 +611,7 @@ test("batch_file_operations stops sequential execution after first failure when 
     const mock = createMockGraphClient({
       uploadFile: async () => ({ success: true, data: { id: "uploaded-1" } }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleBatchFileOperations({
       operations: [
@@ -659,7 +664,7 @@ test("batch_file_operations executes all operations in parallel and preserves pe
         return { success: true };
       },
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleBatchFileOperations({
       operations: [
@@ -679,7 +684,7 @@ test("batch_file_operations executes all operations in parallel and preserves pe
       parallel: true,
       stopOnError: true,
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(payload.success, false);
     assert.deepEqual(payload.summary, {
@@ -701,7 +706,7 @@ test("batch_file_operations executes all operations in parallel and preserves pe
 
 test("batch_file_operations validates batch size and empty operations", async () => {
   const mock = createMockGraphClient();
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const emptyResponse = (await handleBatchFileOperations({
     operations: [],
@@ -745,7 +750,7 @@ test("batch_file_operations refuses local paths outside MCP_LOCAL_FILE_ROOT", as
         data: Buffer.from("remote-bytes"),
       }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleBatchFileOperations({
       operations: [
@@ -767,7 +772,7 @@ test("batch_file_operations refuses local paths outside MCP_LOCAL_FILE_ROOT", as
       ],
       stopOnError: false,
     })) as ToolEnvelope;
-    const payload = parsePayload<any>(response);
+    const payload = parsePayload(response);
 
     assert.equal(payload.success, false);
     assert.equal(payload.summary.total, 2);

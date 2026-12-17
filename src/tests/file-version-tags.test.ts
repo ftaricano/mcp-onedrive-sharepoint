@@ -28,7 +28,7 @@ test("upload exposes remote eTag and cTag and masks signed webUrl", async () => 
       },
     }),
   });
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
   const response = await handleUploadFile({
     localPath,
     remotePath: "report.txt",
@@ -52,7 +52,7 @@ for (const outputPath of [false, true]) {
         data: Buffer.from("fixture"),
       }),
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
     const target = join(tmpdir(), `download-tags-${process.pid}`, "report.txt");
     mkdirSync(join(tmpdir(), `download-tags-${process.pid}`), {
       recursive: true,
@@ -81,7 +81,7 @@ test("download reports missing tags explicitly without inventing versions", asyn
     get: async () => ({ success: true, data: { id: item.id } }),
     downloadFile: async () => ({ success: true, data: Buffer.from("fixture") }),
   });
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
   const payload = parsePayload(await handleDownloadFile({ fileId: item.id }));
   assert.equal(payload.file.eTag, null);
   assert.equal(payload.file.cTag, null);
@@ -91,7 +91,7 @@ test("download reports missing tags explicitly without inventing versions", asyn
 });
 test("metadata failure prevents download; changed eTag never produces success", async () => {
   const mock = createMockGraphClient({ get: async () => ({ success: false }) });
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
   assert.equal(
     "isError" in (await handleDownloadFile({ fileId: item.id })),
     true,
@@ -103,7 +103,7 @@ test("metadata failure prevents download; changed eTag never produces success", 
       throw new Error("Precondition failed (412)");
     },
   });
-  __setGraphClientInstanceForTests(changed.client as any);
+  __setGraphClientInstanceForTests(changed.client);
   assert.equal(
     "isError" in (await handleDownloadFile({ fileId: item.id })),
     true,

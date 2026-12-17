@@ -49,7 +49,7 @@ test("discover_sites uses Graph site search endpoint for explicit searches", asy
     },
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleDiscoverSites({
     search: "  Financeiro   Área  ",
@@ -86,7 +86,7 @@ test("discover_sites falls back to wildcard Graph search when no search term is 
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleDiscoverSites({ limit: 10 })) as ToolEnvelope;
   const payload = parsePayload(response);
