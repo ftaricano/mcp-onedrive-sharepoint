@@ -56,6 +56,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- CLI (`ods`): validate arguments against each tool's `inputSchema` (unknown
+  flags with typo suggestions, missing required fields, basic types, and `enum`
+  values) before authenticating, exiting with code `2` and redacted errors;
+  add backwards-compatible ergonomic aliases (`--path`, `--id`, `--out`, `--in`,
+  `--file`) with fail-closed conflict detection.
+
 - Upload and download results expose `file.eTag` and `file.cTag` (null when absent).
   Downloads read metadata first and send `If-Match` when an eTag is available.
   This conditional request applies to download only. `upload_file` exposes the
