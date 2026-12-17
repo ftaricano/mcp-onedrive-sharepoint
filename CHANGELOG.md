@@ -56,6 +56,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- CLI (`ods batch`): run bounded NDJSON batches (`{"id"?: string, "tool": string, "args"?: object}`) from `stdin` (or `--file` / `--in` constrained to `MCP_LOCAL_FILE_ROOT`) in a single Node process with one in-memory MSAL auth/client initialization, controlled concurrency (`--concurrency 1..5`, default `3`), optional `--fail-fast`, fail-closed limits (`MAX_BATCH_ITEMS=100`, `MAX_BATCH_LINE_BYTES=64 KiB`, `MAX_BATCH_BYTES=1 MiB`, no nested `"batch"`), per-item `inputSchema` validation and alias resolution, mandatory redaction on both success and error lines, and semantic exit codes.
+
+- `list_files`: add optional bounded recursive traversal (`recursive?: boolean`, default `false`; `maxDepth?: integer 1..10`, default `3`; `maxItems?: integer 1..1000`, default `200`) with fail-closed validation, `itemId` cycle detection, and `truncated` / `truncationReason` (`"maxItems"` | `"maxDepth"`) signaling, while keeping non-recursive behavior 100% backwards-compatible.
+
 - CLI (`ods`): standardize all failures (missing command, unknown tool, invalid
   arguments, local path root escapes, auth/permission errors, not found, rate
   limiting, transient upstream/network errors, handler `isError` envelopes, and

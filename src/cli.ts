@@ -10,6 +10,7 @@ import { redactOutput } from "./utils/redaction.js";
  * CLI adapter — exposes the same MCP tools as plain subcommands.
  * Usage:
  *   ods <tool-name> --arg=value [--json '{...}']
+ *   ods batch [--concurrency=1..5] [--fail-fast] [--file <path>]
  *   ods list
  *   ods schema <tool-name>
  *   ods auth
@@ -19,6 +20,7 @@ import { bootstrap } from "./core/bootstrap.js";
 import { getToolRegistry } from "./tools/registry.js";
 import { parseArgsDetailed, buildArgs, extractText } from "./cli/args.js";
 import { runAuthSetup } from "./cli/auth-command.js";
+import { runBatchCommand } from "./cli/batch.js";
 import { validateToolArgs } from "./cli/validate.js";
 import {
   CLI_EXIT_CODES,
@@ -34,6 +36,7 @@ export interface CliDependencies {
   getToolRegistry: typeof getToolRegistry;
   bootstrap: typeof bootstrap;
   runAuthSetup: typeof runAuthSetup;
+  stdin: AsyncIterable<string | Buffer | Uint8Array>;
   stdout: Pick<NodeJS.WriteStream, "write">;
   stderr: Pick<NodeJS.WriteStream, "write">;
 }
@@ -43,6 +46,7 @@ function printUsage(stderr: Pick<NodeJS.WriteStream, "write">): void {
     [
       "Usage:",
       "  ods <tool-name> --key=value [--key value] [--json '<payload>']",
+      "  ods batch [--concurrency=1..5] [--fail-fast] [--file <path>]",
       "  ods list              List all available tools",
       "  ods schema <tool>     Print JSON schema for a tool",
       "  ods auth              (disabled — client credentials come from the environment)",
@@ -69,6 +73,7 @@ export async function runCli(
     getToolRegistry,
     bootstrap,
     runAuthSetup,
+    stdin: process.stdin,
     stdout: process.stdout,
     stderr: process.stderr,
     ...overrides,
@@ -126,6 +131,18 @@ export async function runCli(
     if (command === "auth") {
       await deps.runAuthSetup();
       return CLI_EXIT_CODES.SUCCESS;
+    }
+
+    if (command === "batch") {
+      activeTool = "batch";
+      return await runBatchCommand(rest, {
+        registry,
+        bootstrap: deps.bootstrap,
+        stdin: deps.stdin,
+        stdout: deps.stdout,
+        stderr: deps.stderr,
+        emitBatchError: (classified) => emitCliError(deps, classified),
+      });
     }
 
     const tool = registry.tools.find((t) => t.name === command);
