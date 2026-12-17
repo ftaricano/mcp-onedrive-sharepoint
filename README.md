@@ -78,8 +78,8 @@ The default profile, `MCP_TOOL_PROFILE=core`, exposes these tools to both the MC
 | `list_files` | List files and folders in a drive path, with pagination | no |
 | `search_files` | Search files and folders in a drive, with pagination | no |
 | `get_file_metadata` | Get metadata (and optionally versions) for a file or folder | no |
-| `download_file` | Download a file; with `outputPath` it writes (and overwrites) a local file | local disk |
-| `upload_file` | Upload a local file to a drive path (`conflictBehavior`: `fail`, `replace`, `rename`) | yes |
+| `download_file` | Download a file (returns `sha256` and `size`); with `outputPath` it writes and verifies the local file | local disk |
+| `upload_file` | Upload a local file (returns `localSha256` and `localSize`; supports `conflictBehavior`, `retryPolicy`, and `verify`) | yes |
 | `create_folder` | Create a folder in a drive | yes |
 
 ## Tool profiles
@@ -172,7 +172,7 @@ ods health_check
 ods list_files --site=primary --path=/
 ods list_files --driveId=b!abc --path=/Shared%20Documents --limit=50
 ods list_files --driveId=b!abc --path=/Documents --recursive=true --maxDepth=3 --maxItems=200
-ods upload_file --localPath=./report.txt --remotePath=Documents/report.txt --driveId=acme-drive --retryPolicy=single-attempt
+ods upload_file --localPath=./report.txt --remotePath=Documents/report.txt --driveId=acme-drive --retryPolicy=single-attempt --verify
 printf '{"id":"1","tool":"list_files","args":{"driveId":"acme-drive","path":"/Documents"}}\n' | ods batch --concurrency=3
 ```
 
@@ -187,6 +187,11 @@ printf '{"id":"1","tool":"list_files","args":{"driveId":"acme-drive","path":"/Do
 ### Bounded recursive listing (`list_files`)
 
 `list_files` accepts optional `recursive` (boolean, default `false`), `maxDepth` (integer `1..10`, default `3`), and `maxItems` (integer `1..1000`, default `200`). When `recursive` is omitted or `false`, the response format is unchanged. When `recursive: true`, traversal uses breadth-first search with `itemId` cycle detection, stays pinned to the resolved drive/site, and returns `truncated: true` with `truncationReason` (`"maxItems"` or `"maxDepth"`) if a bound is reached.
+
+### File integrity (`download_file` and `upload_file`)
+
+- `download_file` computes and returns `sha256` (64-char lowercase hex) alongside `size` in both in-memory and `outputPath` modes. When `outputPath` is provided, the bytes written to disk are re-hashed to confirm size and SHA-256 match the downloaded payload.
+- `upload_file` streams the local regular file to compute `localSha256` and `localSize` and includes both in the success payload. Pass `verify: true` (or `--verify` in `ods`) to run a fail-closed read-after-write metadata check (`size`, `eTag`, `cTag`, and `sha256Hash` when returned by Graph) and receive a `verification` summary object.
 
 ### Upload retry policy
 

@@ -4,12 +4,14 @@
  */
 
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import {
   getGraphClient,
   parseUploadRetryPolicy,
   SINGLE_ATTEMPT_MAX_BYTES,
 } from "../../graph/client.js";
+import { GraphApiError } from "../../graph/error-handler.js";
 import { DriveItem, Permission, GraphResponse } from "../../graph/models.js";
 import {
   extractPaginatedResult,
@@ -29,6 +31,13 @@ import {
   ensureParentDirectory,
   resolveLocalPath,
 } from "../../utils/local-path.js";
+import {
+  computeBufferSha256,
+  hashLocalFileSha256,
+  parseUploadVerify,
+  verifyUploadedItem,
+  writeAndVerifyDownloadedFile,
+} from "./integrity.js";
 import {
   DEFAULT_RECURSIVE_MAX_DEPTH,
   DEFAULT_RECURSIVE_MAX_ITEMS,
@@ -252,10 +261,25 @@ export const downloadFile: Tool = {
   },
 };
 
-export async function handleDownloadFile(args: any) {
+export async function handleDownloadFile(args: Record<string, unknown> = {}) {
   try {
+    if (args.outputPath !== undefined && typeof args.outputPath !== "string") {
+      throw new GraphApiError(
+        {
+          error: {
+            code: "InvalidRequest",
+            message: 'Invalid "outputPath": expected a string.',
+          },
+        },
+        "download_file",
+        400,
+      );
+    }
     const client = getGraphClient();
-    const { fileId, filePath, outputPath } = args;
+    const fileId = typeof args.fileId === "string" ? args.fileId : undefined;
+    const filePath =
+      typeof args.filePath === "string" ? args.filePath : undefined;
+    const outputPath = args.outputPath;
     const { siteId, driveId, resolvedSite } = await resolveFileDriveContext(
       args,
       client,
@@ -289,13 +313,17 @@ export async function handleDownloadFile(args: any) {
     });
 
     if (response.success && response.data) {
-      const buffer = response.data as Buffer;
+      const buffer = Buffer.isBuffer(response.data)
+        ? response.data
+        : Buffer.from(response.data);
 
       if (outputPath) {
-        const fs = await import("fs");
         const safeOutputPath = resolveLocalPath(outputPath);
         ensureParentDirectory(safeOutputPath);
-        await fs.promises.writeFile(safeOutputPath, buffer);
+        const { sha256, size } = await writeAndVerifyDownloadedFile(
+          safeOutputPath,
+          buffer,
+        );
 
         return jsonTextResponse({
           success: true,
@@ -303,10 +331,13 @@ export async function handleDownloadFile(args: any) {
           site: resolvedSite,
           file,
           message: `File downloaded successfully to ${safeOutputPath}`,
-          size: buffer.length,
+          size,
+          sha256,
           path: safeOutputPath,
         });
       } else {
+        const sha256 = computeBufferSha256(buffer);
+
         return jsonTextResponse({
           success: true,
           target: describeDriveTarget({ siteId, driveId }),
@@ -314,6 +345,7 @@ export async function handleDownloadFile(args: any) {
           file,
           message: "File downloaded successfully",
           size: buffer.length,
+          sha256,
           contentType: "application/octet-stream",
           data: `<${buffer.length} bytes of binary data>`,
         });
@@ -371,21 +403,48 @@ export const uploadFile: Tool = {
         description: "What to do if file already exists",
         default: "rename",
       },
+      verify: {
+        type: "boolean",
+        description:
+          "Perform read-after-write verification after upload (checks remote size, eTag, cTag, and sha256Hash when available)",
+        default: false,
+      },
     },
     required: ["localPath", "remotePath"],
   },
 };
 
-export async function handleUploadFile(args: any) {
+export async function handleUploadFile(args: Record<string, unknown> = {}) {
   try {
     const retryPolicy = parseUploadRetryPolicy(args.retryPolicy);
+    const verify = parseUploadVerify(args.verify);
     const client = getGraphClient();
-    const { localPath, remotePath, conflictBehavior = "rename" } = args;
+    const localPath = typeof args.localPath === "string" ? args.localPath : "";
+    const remotePath =
+      typeof args.remotePath === "string" ? args.remotePath : "";
+    const conflictBehavior =
+      args.conflictBehavior === "fail" ||
+      args.conflictBehavior === "replace" ||
+      args.conflictBehavior === "rename"
+        ? args.conflictBehavior
+        : "rename";
     // Validate before path preparation can create a folder or upload session.
     let safeLocalPath: string | undefined;
     if (retryPolicy === "single-attempt") {
       safeLocalPath = resolveLocalPath(localPath, { mustExist: true });
-      const stats = await import("node:fs/promises").then((fs) => fs.stat(safeLocalPath!));
+      const stats = await stat(safeLocalPath);
+      if (!stats.isFile()) {
+        throw new GraphApiError(
+          {
+            error: {
+              code: "InvalidRequest",
+              message: "Local path must reference a regular file.",
+            },
+          },
+          "upload_file",
+          400,
+        );
+      }
       if (stats.size >= SINGLE_ATTEMPT_MAX_BYTES) {
         throw new Error("single-attempt requires a file smaller than 4 MiB");
       }
@@ -431,6 +490,14 @@ export async function handleUploadFile(args: any) {
     const fileName = basename(pathPrep.sanitizedPath);
 
     safeLocalPath ??= resolveLocalPath(localPath, { mustExist: true });
+    const { sha256: localSha256, size: localSize } =
+      await hashLocalFileSha256(safeLocalPath);
+    if (
+      retryPolicy === "single-attempt" &&
+      localSize >= SINGLE_ATTEMPT_MAX_BYTES
+    ) {
+      throw new Error("single-attempt requires a file smaller than 4 MiB");
+    }
 
     const response = await client.uploadFile(
       endpoint,
@@ -444,6 +511,15 @@ export async function handleUploadFile(args: any) {
 
     if (response.success && response.data) {
       const item = response.data as DriveItem;
+      const verification = verify
+        ? await verifyUploadedItem(client, {
+            item,
+            localSha256,
+            localSize,
+            siteId,
+            driveId,
+          })
+        : undefined;
 
       return jsonTextResponse({
         success: true,
@@ -453,6 +529,8 @@ export async function handleUploadFile(args: any) {
         pathChanges: pathPrep.changes,
         originalPath: pathPrep.originalPath,
         finalPath: pathPrep.sanitizedPath,
+        localSha256,
+        localSize,
         file: {
           id: item.id,
           name: item.name,
@@ -462,6 +540,7 @@ export async function handleUploadFile(args: any) {
           eTag: item.eTag ?? null,
           cTag: item.cTag ?? null,
         },
+        ...(verification ? { verification } : {}),
       });
     }
 
