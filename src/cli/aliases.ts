@@ -109,10 +109,19 @@ function resolveAliasTarget(
   }
 }
 
+function expectsStringType(propSchema: object): boolean {
+  const type = (propSchema as { type?: unknown }).type;
+  return (
+    type === "string" ||
+    (Array.isArray(type) && type.length === 1 && type[0] === "string")
+  );
+}
+
 export function resolveCliAliases(
   toolName: string,
   schema: SchemaLike,
   rawArgs: Record<string, unknown>,
+  rawFlagValues?: ReadonlyMap<string, string>,
 ): AliasResolutionResult {
   const properties = schema.properties ?? {};
   const resolved: Record<string, unknown> = {};
@@ -123,19 +132,26 @@ export function resolveCliAliases(
     if (value === undefined) continue;
 
     const target = resolveAliasTarget(toolName, properties, key) ?? key;
-    const existing = sources.get(target);
+    const rawFlagValue = rawFlagValues?.get(key);
+    const effectiveValue =
+      rawFlagValue !== undefined &&
+      Object.hasOwn(properties, target) &&
+      expectsStringType(properties[target])
+        ? rawFlagValue
+        : value;
 
+    const existing = sources.get(target);
     if (existing !== undefined) {
-      if (!valuesEqual(existing.value, value)) {
+      if (!valuesEqual(existing.value, effectiveValue)) {
         errors.push(
-          `Conflicting arguments for "--${target}": "--${redactDiagnostic(existing.key)}" (${redactArgumentValue(target, existing.value)}) and "--${redactDiagnostic(key)}" (${redactArgumentValue(target, value)}) have different values`,
+          `Conflicting arguments for "--${target}": "--${redactDiagnostic(existing.key)}" (${redactArgumentValue(target, existing.value)}) and "--${redactDiagnostic(key)}" (${redactArgumentValue(target, effectiveValue)}) have different values`,
         );
       }
       continue;
     }
 
-    sources.set(target, { key, value });
-    setOwn(resolved, target, value);
+    sources.set(target, { key, value: effectiveValue });
+    setOwn(resolved, target, effectiveValue);
   }
 
   return { args: resolved, errors };

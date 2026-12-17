@@ -18,7 +18,7 @@ import { redactOutput, redactDiagnostic } from "./utils/redaction.js";
 import { bootstrap } from "./core/bootstrap.js";
 import { getToolRegistry } from "./tools/registry.js";
 import { createUserFriendlyError } from "./graph/error-handler.js";
-import { parseArgs, buildArgs, extractText } from "./cli/args.js";
+import { parseArgsDetailed, buildArgs, extractText } from "./cli/args.js";
 import { runAuthSetup } from "./cli/auth-command.js";
 import { formatValidationErrors, validateToolArgs } from "./cli/validate.js";
 
@@ -102,9 +102,10 @@ export async function runCli(
     return 1;
   }
 
-  const parsed = parseArgs(rest);
+  const { parsed, rawFlagValues } = parseArgsDetailed(rest);
+  rawFlagValues.delete("json");
   const rawArgs = buildArgs(parsed);
-  const validation = validateToolArgs(tool, rawArgs);
+  const validation = validateToolArgs(tool, rawArgs, { rawFlagValues });
   if (!validation.valid) {
     deps.stderr.write(
       formatValidationErrors(tool.name, validation.errors) + "\n",

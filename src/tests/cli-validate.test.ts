@@ -12,7 +12,13 @@ import {
   shareItem,
   uploadFile,
 } from "../tools/files/index.js";
-import { createListItem } from "../tools/sharepoint/index.js";
+import {
+  createListItem,
+  deleteListItem,
+  getListItem,
+  updateListItem,
+} from "../tools/sharepoint/index.js";
+import { versionManagement } from "../tools/advanced/analytics.js";
 import { syncFolder } from "../tools/advanced/sync.js";
 import { healthCheck } from "../tools/utils/index.js";
 import { resolveCliAliases } from "../cli/aliases.js";
@@ -460,4 +466,244 @@ test("CLI subprocess fails closed with exit code 2 before auth when env credenti
   assert.match(stderrText, /Missing required argument "--remotePath"/);
   assert.match(stderrText, /Invalid value for "--retryPolicy"/);
   assert.match(stderrText, /ods schema upload_file/);
+});
+
+// --- B1 regression: preserve raw string flag text for string schema properties ---
+
+async function invokeCliWithTool(tool: typeof uploadFile, argv: string[]) {
+  let bootstrapCalls = 0;
+  let receivedArgs: Record<string, unknown> | undefined;
+  const stdout = makeStream();
+  const stderr = makeStream();
+
+  const exitCode = await runCli([tool.name, ...argv], {
+    getToolRegistry: () => ({
+      profile: "full",
+      disabledTools: [],
+      tools: [tool],
+      handlers: {
+        [tool.name]: async (args) => {
+          receivedArgs = args;
+          return { content: [{ type: "text", text: '{"ok":true}' }] };
+        },
+      },
+    }),
+    bootstrap: async () => {
+      bootstrapCalls++;
+    },
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+  });
+
+  return {
+    exitCode,
+    bootstrapCalls,
+    receivedArgs,
+    stdout: stdout.read(),
+    stderr: stderr.read(),
+  };
+}
+
+test("CLI preserves numeric and literal strings on explicit string flags", async () => {
+  const getByItemId = await invokeCliWithTool(getListItem, [
+    "--listId=orders",
+    "--itemId=42",
+  ]);
+  assert.equal(getByItemId.exitCode, 0);
+  assert.deepEqual(getByItemId.receivedArgs, {
+    listId: "orders",
+    itemId: "42",
+  });
+
+  const getByAliasId = await invokeCliWithTool(getListItem, [
+    "--listId",
+    "orders",
+    "--id",
+    "42",
+  ]);
+  assert.equal(getByAliasId.exitCode, 0);
+  assert.deepEqual(getByAliasId.receivedArgs, {
+    listId: "orders",
+    itemId: "42",
+  });
+
+  const updateRes = await invokeCliWithTool(updateListItem, [
+    "--listId=orders",
+    "--id=42",
+    "--json",
+    '{"fields":{"Title":"Updated"}}',
+  ]);
+  assert.equal(updateRes.exitCode, 0);
+  assert.deepEqual(updateRes.receivedArgs, {
+    listId: "orders",
+    itemId: "42",
+    fields: { Title: "Updated" },
+  });
+
+  const deleteRes = await invokeCliWithTool(deleteListItem, [
+    "--listId=orders",
+    "--itemId=42",
+  ]);
+  assert.equal(deleteRes.exitCode, 0);
+  assert.deepEqual(deleteRes.receivedArgs, {
+    listId: "orders",
+    itemId: "42",
+  });
+
+  const versionRes = await invokeCliWithTool(versionManagement, [
+    "--path=/Docs/a.docx",
+    "--action=restore",
+    "--versionId=1.0",
+  ]);
+  assert.equal(versionRes.exitCode, 0);
+  assert.deepEqual(versionRes.receivedArgs, {
+    itemPath: "/Docs/a.docx",
+    action: "restore",
+    versionId: "1.0",
+  });
+
+  const folderZero = await invokeCliWithTool(createFolder, [
+    "--name=01",
+    "--path=2026",
+  ]);
+  assert.equal(folderZero.exitCode, 0);
+  assert.deepEqual(folderZero.receivedArgs, {
+    name: "01",
+    parentPath: "2026",
+  });
+
+  const folderLiterals = await invokeCliWithTool(createFolder, [
+    "--name=true",
+    "--path=null",
+  ]);
+  assert.equal(folderLiterals.exitCode, 0);
+  assert.deepEqual(folderLiterals.receivedArgs, {
+    name: "true",
+    parentPath: "null",
+  });
+
+  const searchNumeric = await invokeCliWithTool(searchFiles, ["--query=2026"]);
+  assert.equal(searchNumeric.exitCode, 0);
+  assert.deepEqual(searchNumeric.receivedArgs, { query: "2026" });
+
+  const listNumericPath = await invokeCliWithTool(listFiles, [
+    "--path=2026",
+    "--limit=25",
+  ]);
+  assert.equal(listNumericPath.exitCode, 0);
+  assert.deepEqual(listNumericPath.receivedArgs, { path: "2026", limit: 25 });
+});
+
+test("CLI avoids false conflict when --json string matches numeric CLI alias", async () => {
+  const res = await invokeCliWithTool(getListItem, [
+    "--listId=orders",
+    "--json",
+    '{"itemId":"42"}',
+    "--id=42",
+  ]);
+  assert.equal(res.exitCode, 0);
+  assert.equal(res.bootstrapCalls, 1);
+  assert.deepEqual(res.receivedArgs, { listId: "orders", itemId: "42" });
+});
+
+test("CLI still fails closed on bare flags, wrong --json types, bad non-string coercions, and real conflicts", async () => {
+  const barePath = await invokeCliWithTool(listFiles, ["--path"]);
+  assert.equal(barePath.exitCode, 2);
+  assert.equal(barePath.bootstrapCalls, 0);
+  assert.match(barePath.stderr, /"--path": expected string, got boolean/);
+
+  const explicitThenBare = await invokeCliWithTool(createFolder, [
+    "--name=2026",
+    "--name",
+  ]);
+  assert.equal(explicitThenBare.exitCode, 2);
+  assert.equal(explicitThenBare.bootstrapCalls, 0);
+  assert.match(
+    explicitThenBare.stderr,
+    /"--name": expected string, got boolean/,
+  );
+
+  const bareOverridesJson = await invokeCliWithTool(getListItem, [
+    "--listId=orders",
+    "--json",
+    '{"itemId":"42"}',
+    "--itemId",
+  ]);
+  assert.equal(bareOverridesJson.exitCode, 2);
+  assert.equal(bareOverridesJson.bootstrapCalls, 0);
+  assert.match(
+    bareOverridesJson.stderr,
+    /"--itemId": expected string, got boolean/,
+  );
+
+  const jsonWrongType = await invokeCliWithTool(getListItem, [
+    "--listId=orders",
+    "--json",
+    '{"itemId":42}',
+  ]);
+  assert.equal(jsonWrongType.exitCode, 2);
+  assert.equal(jsonWrongType.bootstrapCalls, 0);
+  assert.match(jsonWrongType.stderr, /"--itemId": expected string, got number/);
+
+  const jsonWrongTypeWithAlias = await invokeCliWithTool(getListItem, [
+    "--listId=orders",
+    "--json",
+    '{"itemId":42}',
+    "--id=42",
+  ]);
+  assert.equal(jsonWrongTypeWithAlias.exitCode, 2);
+  assert.equal(jsonWrongTypeWithAlias.bootstrapCalls, 0);
+  assert.match(
+    jsonWrongTypeWithAlias.stderr,
+    /Conflicting arguments for "--itemId"/,
+  );
+
+  const jsonSensitiveWrongType = await invokeCliWithTool(shareItem, [
+    "--json",
+    '{"itemId":"42","password":987654321}',
+  ]);
+  assert.equal(jsonSensitiveWrongType.exitCode, 2);
+  assert.equal(jsonSensitiveWrongType.bootstrapCalls, 0);
+  assert.doesNotMatch(jsonSensitiveWrongType.stderr, /987654321/);
+  assert.match(jsonSensitiveWrongType.stderr, /\*\*\*/);
+
+  const badNumber = await invokeCliWithTool(listFiles, ["--limit=ten"]);
+  assert.equal(badNumber.exitCode, 2);
+  assert.equal(badNumber.bootstrapCalls, 0);
+  assert.match(badNumber.stderr, /"--limit": expected number, got string/);
+
+  const badBoolean = await invokeCliWithTool(getFileMetadata, [
+    "--id=42",
+    "--includeVersions=yes",
+  ]);
+  assert.equal(badBoolean.exitCode, 2);
+  assert.equal(badBoolean.bootstrapCalls, 0);
+  assert.match(
+    badBoolean.stderr,
+    /"--includeVersions": expected boolean, got string/,
+  );
+
+  const rawFormatConflict = await invokeCliWithTool(uploadFile, [
+    "--in=1.0",
+    "--localPath=1",
+    "--path=/Docs/a.txt",
+  ]);
+  assert.equal(rawFormatConflict.exitCode, 2);
+  assert.equal(rawFormatConflict.bootstrapCalls, 0);
+  assert.match(
+    rawFormatConflict.stderr,
+    /Conflicting arguments for "--localPath"/,
+  );
+
+  const twoAliasConflict = await invokeCliWithTool(uploadFile, [
+    "--in=01",
+    "--file=1",
+    "--path=/Docs/a.txt",
+  ]);
+  assert.equal(twoAliasConflict.exitCode, 2);
+  assert.equal(twoAliasConflict.bootstrapCalls, 0);
+  assert.match(
+    twoAliasConflict.stderr,
+    /Conflicting arguments for "--localPath"/,
+  );
 });

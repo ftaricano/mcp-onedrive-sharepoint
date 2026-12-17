@@ -108,14 +108,20 @@ function describeValueType(value: unknown): string {
   return typeof value;
 }
 
+export interface ValidateToolArgsOptions {
+  rawFlagValues?: ReadonlyMap<string, string>;
+}
+
 export function validateToolArgs(
   tool: ToolSchemaTarget,
   rawArgs: Record<string, unknown>,
+  options?: ValidateToolArgsOptions,
 ): ValidationResult {
   const { args, errors } = resolveCliAliases(
     tool.name,
     tool.inputSchema,
     rawArgs,
+    options?.rawFlagValues,
   );
   const properties = tool.inputSchema.properties ?? {};
   const knownKeys = Object.keys(properties);
