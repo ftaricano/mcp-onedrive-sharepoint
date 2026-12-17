@@ -504,12 +504,143 @@ test("upload_file verify=true fails closed on size, upload-size, eTag, cTag, sha
       expectedPattern: /sha256Hash/,
     },
     {
+      name: "remote id missing (undefined)",
+      getImpl: async () => ({
+        success: true,
+        data: {
+          name: baseUploadItem.name,
+          size: baseUploadItem.size,
+          eTag: baseUploadItem.eTag,
+          cTag: baseUploadItem.cTag,
+        },
+      }),
+      expectedPattern: /\bid\b/i,
+    },
+    {
+      name: "remote id non-string",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, id: 12345 },
+      }),
+      expectedPattern: /\bid\b/i,
+    },
+    {
       name: "remote id differs",
       getImpl: async () => ({
         success: true,
         data: { ...baseUploadItem, id: "different-item-id" },
       }),
       expectedPattern: /\bid\b/i,
+    },
+    {
+      name: "remote eTag missing when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: {
+          id: baseUploadItem.id,
+          name: baseUploadItem.name,
+          size: baseUploadItem.size,
+          cTag: baseUploadItem.cTag,
+        },
+      }),
+      expectedPattern: /eTag/,
+    },
+    {
+      name: "remote eTag null when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, eTag: null },
+      }),
+      expectedPattern: /eTag/,
+    },
+    {
+      name: "remote eTag empty string when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, eTag: "" },
+      }),
+      expectedPattern: /eTag/,
+    },
+    {
+      name: "remote eTag non-string when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, eTag: 42 },
+      }),
+      expectedPattern: /eTag/,
+    },
+    {
+      name: "remote eTag non-string even when absent on upload",
+      uploadItem: {
+        id: baseUploadItem.id,
+        name: baseUploadItem.name,
+        size: baseUploadItem.size,
+      },
+      getImpl: async () => ({
+        success: true,
+        data: {
+          id: baseUploadItem.id,
+          name: baseUploadItem.name,
+          size: baseUploadItem.size,
+          eTag: { bad: true },
+        },
+      }),
+      expectedPattern: /eTag/,
+    },
+    {
+      name: "remote cTag missing when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: {
+          id: baseUploadItem.id,
+          name: baseUploadItem.name,
+          size: baseUploadItem.size,
+          eTag: baseUploadItem.eTag,
+        },
+      }),
+      expectedPattern: /cTag/,
+    },
+    {
+      name: "remote cTag null when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, cTag: null },
+      }),
+      expectedPattern: /cTag/,
+    },
+    {
+      name: "remote cTag empty string when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, cTag: "" },
+      }),
+      expectedPattern: /cTag/,
+    },
+    {
+      name: "remote cTag non-string when present on upload",
+      getImpl: async () => ({
+        success: true,
+        data: { ...baseUploadItem, cTag: ["bad"] },
+      }),
+      expectedPattern: /cTag/,
+    },
+    {
+      name: "remote cTag non-string even when absent on upload",
+      uploadItem: {
+        id: baseUploadItem.id,
+        name: baseUploadItem.name,
+        size: baseUploadItem.size,
+      },
+      getImpl: async () => ({
+        success: true,
+        data: {
+          id: baseUploadItem.id,
+          name: baseUploadItem.name,
+          size: baseUploadItem.size,
+          cTag: 99,
+        },
+      }),
+      expectedPattern: /cTag/,
     },
     {
       name: "GET returns success=false",
@@ -528,6 +659,13 @@ test("upload_file verify=true fails closed on size, upload-size, eTag, cTag, sha
     {
       name: "missing item.id fails closed before GET",
       uploadItem: { ...baseUploadItem, id: "" },
+      getImpl: async () => ({ success: true, data: baseUploadItem }),
+      expectedPattern: /missing or unsafe/i,
+      expectGetCalled: false,
+    },
+    {
+      name: "dot item.id fails closed before GET",
+      uploadItem: { ...baseUploadItem, id: "." },
       getImpl: async () => ({ success: true, data: baseUploadItem }),
       expectedPattern: /missing or unsafe/i,
       expectGetCalled: false,
@@ -579,15 +717,157 @@ test("upload_file verify=true fails closed on size, upload-size, eTag, cTag, sha
     );
   }
 
-  // Also verify isSafeDriveItemId rejects unsafe characters directly
+  // Also verify isSafeDriveItemId rejects unsafe characters and dot segments directly
   assert.equal(isSafeDriveItemId("01BYE5RZ6QN3ZWBTUFOFD3GSPGOHDJD36K"), true);
+  assert.equal(isSafeDriveItemId("01BYE5RZ.123"), true);
+  assert.equal(isSafeDriveItemId("."), false);
+  assert.equal(isSafeDriveItemId(".."), false);
   assert.equal(isSafeDriveItemId("a/b"), false);
   assert.equal(isSafeDriveItemId("a?b=1"), false);
   assert.equal(isSafeDriveItemId("a#frag"), false);
   assert.equal(isSafeDriveItemId("a%2fb"), false);
   assert.equal(isSafeDriveItemId("a b"), false);
-  assert.equal(isSafeDriveItemId(".."), false);
   assert.equal(expectedHash.length, 64);
+});
+
+test("upload_file with verify=true succeeds on large chunked upload (>= 4 MiB, default retryPolicy)", async (t) => {
+  const dir = createTempFixtureDir(t);
+  const localPath = join(dir, "large-chunked.bin");
+  const largeSize = 4 * 1024 * 1024 + 1024;
+  const content = Buffer.alloc(largeSize, 0x3c);
+  content[0] = 0xaa;
+  content[content.length - 1] = 0x55;
+  const expectedHash = sha256Hex(content);
+  writeFileSync(localPath, content);
+
+  const uploadedItem = {
+    id: "item-large-1",
+    name: "large-chunked.bin",
+    size: largeSize,
+    webUrl: "https://contoso.sharepoint.com/Docs/large-chunked.bin",
+    lastModifiedDateTime: "2026-12-17T12:00:00Z",
+    eTag: '"etag-large-1"',
+    cTag: '"ctag-large-1"',
+  };
+
+  let capturedUploadOptions: Record<string, unknown> | undefined;
+  const mock = createMockGraphClient({
+    uploadFile: async (
+      _endpoint: string,
+      _filePath: string,
+      _fileName: string,
+      options?: Record<string, unknown>,
+    ) => {
+      capturedUploadOptions = options;
+      return { success: true, data: uploadedItem };
+    },
+    get: async (endpoint: string) => {
+      if (endpoint === "/drives/acme-drive/items/item-large-1") {
+        return {
+          success: true,
+          data: {
+            ...uploadedItem,
+            file: {
+              mimeType: "application/octet-stream",
+              hashes: { sha256Hash: expectedHash },
+            },
+          },
+        };
+      }
+      return { success: true, data: { id: "folder-docs", folder: {} } };
+    },
+  });
+  __setGraphClientInstanceForTests(mock.client as unknown as GraphClient);
+
+  const response = await handleUploadFile({
+    localPath,
+    remotePath: "Docs/large-chunked.bin",
+    driveId: "acme-drive",
+    retryPolicy: "default",
+    verify: true,
+  });
+  assert.equal("isError" in response, false);
+  const payload = parsePayload(response);
+
+  assert.equal(payload.success, true);
+  assert.equal(payload.localSize, largeSize);
+  assert.equal(payload.localSha256, expectedHash);
+  assert.equal(capturedUploadOptions?.retryPolicy, "default");
+  assert.deepEqual(payload.verification, {
+    verified: true,
+    method: "read-after-write",
+    sizeMatch: true,
+    eTagMatch: true,
+    cTagMatch: true,
+    remoteSha256Match: true,
+    remote: {
+      id: "item-large-1",
+      size: largeSize,
+      eTag: '"etag-large-1"',
+      cTag: '"ctag-large-1"',
+    },
+  });
+});
+
+test("upload_file with verify=true succeeds for empty 0-byte file", async (t) => {
+  const dir = createTempFixtureDir(t);
+  const localPath = join(dir, "empty-upload.txt");
+  const emptyHash =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  writeFileSync(localPath, Buffer.alloc(0));
+
+  const uploadedItem = {
+    id: "item-empty-up-1",
+    name: "empty-upload.txt",
+    size: 0,
+    webUrl: "https://contoso.sharepoint.com/empty-upload.txt",
+    lastModifiedDateTime: "2026-12-17T12:00:00Z",
+    eTag: '"etag-empty-1"',
+    cTag: '"ctag-empty-1"',
+  };
+
+  const mock = createMockGraphClient({
+    uploadFile: async () => ({ success: true, data: uploadedItem }),
+    get: async () => ({
+      success: true,
+      data: {
+        ...uploadedItem,
+        file: {
+          mimeType: "text/plain",
+          hashes: { sha256Hash: emptyHash },
+        },
+      },
+    }),
+  });
+  __setGraphClientInstanceForTests(mock.client as unknown as GraphClient);
+
+  const response = await handleUploadFile({
+    localPath,
+    remotePath: "empty-upload.txt",
+    driveId: "acme-drive",
+    retryPolicy: "single-attempt",
+    verify: true,
+  });
+  assert.equal("isError" in response, false);
+  const payload = parsePayload(response);
+
+  assert.equal(payload.success, true);
+  assert.equal(payload.localSize, 0);
+  assert.equal(payload.localSha256, emptyHash);
+  assert.deepEqual(payload.verification, {
+    verified: true,
+    method: "read-after-write",
+    sizeMatch: true,
+    eTagMatch: true,
+    cTagMatch: true,
+    remoteSha256Match: true,
+    remote: {
+      id: "item-empty-up-1",
+      size: 0,
+      eTag: '"etag-empty-1"',
+      cTag: '"ctag-empty-1"',
+    },
+  });
 });
 
 test("verifyUploadedItem invalidates stale metadataCache entry before read-after-write GET", async () => {

@@ -64,11 +64,17 @@ export function parseRecursiveListOptions(args: Record<string, unknown>): Recurs
 }
 
 const isSafeItemId = (id: unknown): id is string =>
-  typeof id === "string" && id.length > 0 && !UNSAFE_ITEM_ID_RE.test(id);
+  typeof id === "string" &&
+  id.length > 0 &&
+  id !== "." &&
+  !UNSAFE_ITEM_ID_RE.test(id);
 
 const isTraversableFolder = (item: ExtendedDriveItem): boolean =>
-  !item.file && !item.remoteItem && !item.package &&
-  !(item.folder && typeof item.folder.childCount === "number" && item.folder.childCount === 0);
+  Boolean(item.folder) &&
+  !item.file &&
+  !item.remoteItem &&
+  !item.package &&
+  !(typeof item.folder?.childCount === "number" && item.folder.childCount === 0);
 
 const mapDriveItem = (item: DriveItem, depth: number) => ({
   id: item.id, name: item.name, size: item.size,

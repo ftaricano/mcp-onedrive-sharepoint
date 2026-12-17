@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -446,6 +446,45 @@ test("ods batch --file respects MCP_LOCAL_FILE_ROOT and rejects escapes/symlinks
       });
       assert.equal(code, CLI_EXIT_CODES.PATH_OUTSIDE_ROOT);
       assert.equal(parseErrorEnvelope(out.read()).error.code, "PATH_OUTSIDE_ROOT");
+    }
+
+    // Rejects non-regular files (directories and, on POSIX, FIFOs without blocking via O_NONBLOCK).
+    const subDir = join(rootDir, "not-a-file");
+    mkdirSync(subDir);
+    {
+      const out = makeStream();
+      const err = makeStream();
+      const code = await runCli(["batch", `--file=${subDir}`], {
+        getToolRegistry: () => registry,
+        bootstrap: async () => {},
+        stdin: makeStdin(""),
+        stdout: out.stream,
+        stderr: err.stream,
+      });
+      assert.equal(code, CLI_EXIT_CODES.INVALID_ARGS);
+      const env = parseErrorEnvelope(out.read());
+      assert.equal(env.error.code, "INVALID_ARGS");
+      assert.match(env.error.message, /regular file/i);
+    }
+
+    if (process.platform !== "win32") {
+      const fifoPath = join(rootDir, "jobs.fifo");
+      const mkfifo = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+      if (mkfifo.status === 0) {
+        const out = makeStream();
+        const err = makeStream();
+        const code = await runCli(["batch", `--file=${fifoPath}`], {
+          getToolRegistry: () => registry,
+          bootstrap: async () => {},
+          stdin: makeStdin(""),
+          stdout: out.stream,
+          stderr: err.stream,
+        });
+        assert.equal(code, CLI_EXIT_CODES.INVALID_ARGS);
+        const env = parseErrorEnvelope(out.read());
+        assert.equal(env.error.code, "INVALID_ARGS");
+        assert.match(env.error.message, /regular file/i);
+      }
     }
   } finally {
     if (prevRoot === undefined) delete process.env.MCP_LOCAL_FILE_ROOT;

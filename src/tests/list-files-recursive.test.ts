@@ -320,18 +320,50 @@ test("list_files recursive follows safe Graph nextLink and rejects off-host next
   assert.equal(badRes.isError, true);
 });
 
-test("list_files recursive skips unsafe itemIds and remoteItem shortcuts", async () => {
+test("list_files recursive skips unsafe itemIds (including '.') and atypical items without folder facet or remoteItem shortcuts", async () => {
   const calls: string[] = [];
   const remoteShortcut = {
     ...makeFolder("remote-1", "ExternalLink", "/drive/root:", 3),
     remoteItem: { id: "other-id", parentReference: { driveId: "other-drive" } },
   };
   const unsafeFolder = makeFolder("../escape", "Weird", "/drive/root:", 2);
+  const dotFolder = makeFolder(".", "CurrentDir", "/drive/root:", 2);
+  const atypicalNoFacet: DriveItem = {
+    ...makeFolder("atypical-1", "NoFacet", "/drive/root:", 2),
+    folder: undefined,
+    file: undefined,
+  };
+  const folderWithoutChildCount: DriveItem = {
+    ...makeFolder("dir-no-count", "DynamicFolder", "/drive/root:", 1),
+    folder: {} as DriveItem["folder"],
+  };
 
   __setGraphClientInstanceForTests({
     get: async (endpoint: string) => {
       calls.push(endpoint);
-      return { success: true, data: { value: [remoteShortcut, unsafeFolder] } };
+      if (endpoint === "/drives/drive-acme/root/children") {
+        return {
+          success: true,
+          data: {
+            value: [
+              remoteShortcut,
+              unsafeFolder,
+              dotFolder,
+              atypicalNoFacet,
+              folderWithoutChildCount,
+            ],
+          },
+        };
+      }
+      if (endpoint === "/drives/drive-acme/items/dir-no-count/children") {
+        return {
+          success: true,
+          data: {
+            value: [makeFile("f-inner", "inner.txt", "/drive/root:/DynamicFolder", "dir-no-count")],
+          },
+        };
+      }
+      throw new Error(`Unexpected endpoint: ${endpoint}`);
     },
     cleanup: () => {},
   } as unknown as ReturnType<typeof import("../graph/client.js").getGraphClient>);
@@ -339,8 +371,11 @@ test("list_files recursive skips unsafe itemIds and remoteItem shortcuts", async
   const payload = parsePayload(
     (await handleListFiles({ driveId: "drive-acme", recursive: true, maxDepth: 3 })) as ToolEnvelope,
   );
-  assert.deepEqual(calls, ["/drives/drive-acme/root/children"]);
-  assert.equal(payload.itemCount, 2);
+  assert.deepEqual(calls, [
+    "/drives/drive-acme/root/children",
+    "/drives/drive-acme/items/dir-no-count/children",
+  ]);
+  assert.equal(payload.itemCount, 6);
 });
 
 test("list_files fails closed on invalid maxDepth, maxItems, recursive, or recursive+pageToken before calling Graph", async () => {

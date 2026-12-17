@@ -178,6 +178,120 @@ test("classifies RATE_LIMITED (429) with retryAfterSeconds and exit 5", () => {
     "list_files",
   );
   assert.equal(huge.envelope.error.retryAfterSeconds, MAX_RETRY_AFTER_SECONDS);
+
+  // Invalid retryAfterSeconds values are omitted from the envelope.
+  for (const invalidRetryAfter of [
+    0,
+    -5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    "not-a-number",
+    "0",
+    "-10",
+  ]) {
+    const direct = createCliError({
+      code: "RATE_LIMITED",
+      message: "Throttled",
+      retryAfterSeconds: invalidRetryAfter as unknown as number,
+    });
+    assert.equal(
+      "retryAfterSeconds" in direct.envelope.error,
+      false,
+      `expected retryAfterSeconds omitted for createCliError(${String(invalidRetryAfter)})`,
+    );
+
+    const classified = classifyCliError(
+      {
+        statusCode: 429,
+        retryAfterSeconds: invalidRetryAfter,
+        headers: { "Retry-After": invalidRetryAfter },
+        message: "Throttled",
+      },
+      "list_files",
+    );
+    assert.equal(classified.envelope.error.code, "RATE_LIMITED");
+    assert.equal(
+      "retryAfterSeconds" in classified.envelope.error,
+      false,
+      `expected retryAfterSeconds omitted for classifyCliError(${String(invalidRetryAfter)})`,
+    );
+  }
+});
+
+test("extractRetryAfter handles cyclic originalError graphs (depth >= 2) without overflowing stack", () => {
+  const errA: Record<string, unknown> = {
+    statusCode: 429,
+    message: "TooManyRequests",
+  };
+  const errB: Record<string, unknown> = {
+    message: "nested cause",
+    originalError: errA,
+  };
+  errA.originalError = errB;
+
+  const resNoHint = classifyCliError(errA, "list_files");
+  assert.equal(resNoHint.envelope.error.code, "RATE_LIMITED");
+  assert.equal("retryAfterSeconds" in resNoHint.envelope.error, false);
+
+  const errC: Record<string, unknown> = {
+    statusCode: 429,
+    message: "Request throttled, Retry-After: 9",
+  };
+  const errD: Record<string, unknown> = { originalError: errC };
+  const errE: Record<string, unknown> = { originalError: errD };
+  errC.originalError = errE;
+
+  const resWithTextFallback = classifyCliError(errC, "list_files");
+  assert.equal(resWithTextFallback.envelope.error.code, "RATE_LIMITED");
+  assert.equal(resWithTextFallback.envelope.error.retryAfterSeconds, 9);
+});
+
+test("maps HTTP 507 InsufficientStorage to TOOL_ERROR (exit 2) and prioritizes 404 over message regexes", () => {
+  const graph507 = new GraphApiError(
+    { error: { code: "InsufficientStorage", message: "HTTP 507 storage quota exceeded" } },
+    "upload_file",
+    507,
+  );
+  const res507 = classifyCliError(graph507, "upload_file");
+  assert.equal(res507.exitCode, CLI_EXIT_CODES.TOOL_ERROR);
+  assert.equal(res507.envelope.error.code, "TOOL_ERROR");
+  assert.equal(res507.envelope.error.statusCode, 507);
+  assert.equal(res507.envelope.error.retryable, false);
+
+  const plain507 = classifyCliError(
+    { statusCode: 507, message: "HTTP 507 Insufficient Storage" },
+    "upload_file",
+  );
+  assert.equal(plain507.exitCode, CLI_EXIT_CODES.TOOL_ERROR);
+  assert.equal(plain507.envelope.error.code, "TOOL_ERROR");
+  assert.equal(plain507.envelope.error.retryable, false);
+
+  const toolResult507 = classifyToolErrorResult(
+    "upload_file",
+    toolErrorResponse("upload_file", graph507),
+  );
+  assert.equal(toolResult507.exitCode, CLI_EXIT_CODES.TOOL_ERROR);
+  assert.equal(toolResult507.envelope.error.code, "TOOL_ERROR");
+
+  // Authoritative HTTP 404 must classify as NOT_FOUND even if the path/message
+  // contains words that match permission, auth, or throttling regexes.
+  for (const msg of [
+    "Item '/Forbidden/report.txt' not found",
+    "Item '/AccessDenied/report.txt' not found",
+    "Item '/Unauthenticated/report.txt' not found",
+    "Item '/TooManyRequests/report.txt' not found",
+  ]) {
+    const err404 = new GraphApiError(
+      { error: { code: "ItemNotFound", message: msg } },
+      "download_file",
+      404,
+    );
+    const classified = classifyCliError(err404, "download_file");
+    assert.equal(classified.exitCode, CLI_EXIT_CODES.NOT_FOUND, msg);
+    assert.equal(classified.envelope.error.code, "NOT_FOUND", msg);
+    assert.equal(classified.envelope.error.statusCode, 404, msg);
+  }
 });
 
 test("classifies TRANSIENT_ERROR (5xx, ECONNRESET, ETIMEDOUT, ENOTFOUND, EAI_AGAIN) with exit 5", () => {

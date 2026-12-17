@@ -63,7 +63,7 @@ const RATE_MSG_RE =
 const TRANSIENT_CODE_RE =
   /^(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|UND_ERR_SOCKET|TimeoutError|NetworkError|ConnectionError|ConnectionTimeout|ConnectionRefused|DNSError|ServiceUnavailable|TemporarilyUnavailable|BadGateway|GatewayTimeout|InternalServerError|ServiceError|TemporaryFailure)$/i;
 const TRANSIENT_MSG_RE =
-  /\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENETUNREACH|EPIPE|ServiceUnavailable|TemporarilyUnavailable|BadGateway|GatewayTimeout|InternalServerError|TemporaryFailure|socket hang up)\b|\b(?:HTTP|status(?:\s+code)?)\s*[:=]?\s*5\d{2}\b|timed out|timeout of \d+ms exceeded/i;
+  /\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNABORTED|EHOSTUNREACH|ENETUNREACH|EPIPE|ServiceUnavailable|TemporarilyUnavailable|BadGateway|GatewayTimeout|InternalServerError|TemporaryFailure|socket hang up)\b|\b(?:HTTP|status(?:\s+code)?)\s*[:=]?\s*5(?!07)\d{2}\b|timed out|timeout of \d+ms exceeded/i;
 const RETRY_AFTER_TEXT_RE = /retry[- ]after[:=\s]+(\d+)/i;
 const GENERIC_GRAPH_HINT = "Review the error details and contact support if the issue persists";
 const MSAL_ERR_NAME_RE =
@@ -118,15 +118,22 @@ function readHeaderRetryAfter(headers: unknown): number | undefined {
   return undefined;
 }
 
-function extractRetryAfter(error: unknown, message: string): number | undefined {
+function extractRetryAfter(
+  error: unknown,
+  message: string,
+  visited = new WeakSet<object>(),
+): number | undefined {
   const obj = asObj(error);
-  if (obj) {
+  if (obj && !visited.has(obj)) {
+    visited.add(obj);
     const found =
       parseRetryAfter(obj.retryAfterSeconds) ??
       parseRetryAfter(obj.retryAfter) ??
       readHeaderRetryAfter(obj.headers) ??
       readHeaderRetryAfter(asObj(obj.response)?.headers) ??
-      (obj.originalError && obj.originalError !== error ? extractRetryAfter(obj.originalError, "") : undefined);
+      (obj.originalError
+        ? extractRetryAfter(obj.originalError, "", visited)
+        : undefined);
     if (found !== undefined) return found;
   }
   const match = RETRY_AFTER_TEXT_RE.exec(message);
@@ -200,43 +207,61 @@ function classifyFromSignals(
 ): ClassifiedCliError {
   const { message, statusCode, retryAfterSeconds, category } = signals;
   const rawCode = signals.code ?? "";
-  const is5xx = statusCode !== undefined && statusCode >= 500 && statusCode <= 599;
+  const isTransient5xx =
+    statusCode !== undefined &&
+    statusCode >= 500 &&
+    statusCode <= 599 &&
+    statusCode !== 507;
 
   let code: CliErrorCode;
   if (PATH_OUTSIDE_ROOT_RE.test(message)) {
     code = "PATH_OUTSIDE_ROOT";
+  } else if (statusCode === 429) {
+    code = "RATE_LIMITED";
+  } else if (statusCode === 401) {
+    code = "AUTH_ERROR";
+  } else if (statusCode === 403) {
+    code = "PERMISSION_DENIED";
+  } else if (statusCode === 404) {
+    code = "NOT_FOUND";
+  } else if (statusCode === 507) {
+    code = "TOOL_ERROR";
+  } else if (isTransient5xx) {
+    code = "TRANSIENT_ERROR";
   } else if (
-    statusCode === 429 || RATE_CODE_RE.test(rawCode) ||
-    (!is5xx && !TRANSIENT_CODE_RE.test(rawCode) &&
+    RATE_CODE_RE.test(rawCode) ||
+    (!TRANSIENT_CODE_RE.test(rawCode) &&
       (category === "Throttling" || (sourceError !== undefined && isThrottlingError(sourceError)))) ||
-    (!is5xx && RATE_MSG_RE.test(message))
+    RATE_MSG_RE.test(message)
   ) {
     code = "RATE_LIMITED";
   } else if (
-    statusCode === 401 || category === "Authentication" || signals.isMsalError ||
+    category === "Authentication" || signals.isMsalError ||
     AUTH_CODE_RE.test(rawCode) || AUTH_MSG_RE.test(message) ||
     (sourceError !== undefined && isAuthenticationError(sourceError))
   ) {
     code = "AUTH_ERROR";
   } else if (
-    statusCode === 403 || category === "Permission" || PERM_MSG_RE.test(message) ||
+    category === "Permission" || PERM_MSG_RE.test(message) ||
     (sourceError !== undefined && isPermissionError(sourceError))
   ) {
     code = "PERMISSION_DENIED";
   } else if (
-    statusCode === 404 || category === "NotFound" || NOT_FOUND_MSG_RE.test(message) ||
+    category === "NotFound" || NOT_FOUND_MSG_RE.test(message) ||
     (sourceError !== undefined && isNotFoundError(sourceError))
   ) {
     code = "NOT_FOUND";
+  } else if (category === "Quota") {
+    code = "TOOL_ERROR";
   } else if (
-    is5xx || category === "Server" || category === "Network" ||
+    category === "Server" || category === "Network" ||
     TRANSIENT_CODE_RE.test(rawCode) || TRANSIENT_MSG_RE.test(message)
   ) {
     code = "TRANSIENT_ERROR";
   } else {
     const isGraphClientErr =
       signals.isGraphError &&
-      (category === "Validation" || category === "Conflict" || category === "Quota" ||
+      (category === "Validation" || category === "Conflict" ||
         (statusCode !== undefined && statusCode >= 400 && statusCode < 500));
     code = isGraphClientErr ? "TOOL_ERROR" : fallbackCode;
   }

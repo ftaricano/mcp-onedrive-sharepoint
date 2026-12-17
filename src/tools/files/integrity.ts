@@ -61,7 +61,12 @@ function integrityFailureError(
 }
 
 export function isSafeDriveItemId(id: unknown): id is string {
-  return typeof id === "string" && id.length > 0 && !UNSAFE_ITEM_ID_RE.test(id);
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id !== "." &&
+    !UNSAFE_ITEM_ID_RE.test(id)
+  );
 }
 
 export function parseUploadVerify(value: unknown): boolean {
@@ -197,9 +202,9 @@ export async function verifyUploadedItem(
   }
 
   const remote = response.data;
-  if (remote.id !== undefined && remote.id !== item.id) {
+  if (typeof remote.id !== "string" || remote.id !== item.id) {
     throw integrityFailureError(
-      "Upload verification failed (id): remote item id does not match uploaded item id.",
+      "Upload verification failed (id): remote item id is missing or does not match uploaded item id.",
       "upload_file",
     );
   }
@@ -222,37 +227,50 @@ export async function verifyUploadedItem(
     );
   }
 
-  let eTagMatch: boolean | null = null;
-  if (
-    typeof item.eTag === "string" &&
-    item.eTag.length > 0 &&
-    typeof remote.eTag === "string" &&
-    remote.eTag.length > 0
-  ) {
-    if (remote.eTag !== item.eTag) {
+  const verifyVersionTag = (
+    tagName: "eTag" | "cTag",
+    uploadedTag: unknown,
+    remoteTag: unknown,
+  ): { match: boolean | null; remoteValue: string | null } => {
+    if (
+      remoteTag !== undefined &&
+      remoteTag !== null &&
+      typeof remoteTag !== "string"
+    ) {
       throw integrityFailureError(
-        "Upload verification failed (eTag): remote eTag does not match uploaded item eTag.",
+        `Upload verification failed (${tagName}): remote ${tagName} must be a string.`,
         "upload_file",
       );
     }
-    eTagMatch = true;
-  }
 
-  let cTagMatch: boolean | null = null;
-  if (
-    typeof item.cTag === "string" &&
-    item.cTag.length > 0 &&
-    typeof remote.cTag === "string" &&
-    remote.cTag.length > 0
-  ) {
-    if (remote.cTag !== item.cTag) {
-      throw integrityFailureError(
-        "Upload verification failed (cTag): remote cTag does not match uploaded item cTag.",
-        "upload_file",
-      );
+    const hasUploadedTag =
+      typeof uploadedTag === "string" && uploadedTag.length > 0;
+    const normalizedRemoteTag =
+      typeof remoteTag === "string" && remoteTag.length > 0 ? remoteTag : null;
+
+    if (hasUploadedTag) {
+      if (normalizedRemoteTag === null) {
+        throw integrityFailureError(
+          `Upload verification failed (${tagName}): remote ${tagName} is missing or empty.`,
+          "upload_file",
+        );
+      }
+      if (normalizedRemoteTag !== uploadedTag) {
+        throw integrityFailureError(
+          `Upload verification failed (${tagName}): remote ${tagName} does not match uploaded item ${tagName}.`,
+          "upload_file",
+        );
+      }
+      return { match: true, remoteValue: normalizedRemoteTag };
     }
-    cTagMatch = true;
-  }
+
+    return { match: null, remoteValue: normalizedRemoteTag };
+  };
+
+  const eTagResult = verifyVersionTag("eTag", item.eTag, remote.eTag);
+  const cTagResult = verifyVersionTag("cTag", item.cTag, remote.cTag);
+  const eTagMatch = eTagResult.match;
+  const cTagMatch = cTagResult.match;
 
   const rawRemoteSha256: unknown = remote.file?.hashes?.sha256Hash;
   let remoteSha256Match: boolean | null = null;
@@ -281,10 +299,10 @@ export async function verifyUploadedItem(
     cTagMatch,
     remoteSha256Match,
     remote: {
-      id: remote.id ?? item.id,
+      id: remote.id,
       size: remote.size,
-      eTag: remote.eTag ?? null,
-      cTag: remote.cTag ?? null,
+      eTag: eTagResult.remoteValue,
+      cTag: cTagResult.remoteValue,
     },
   };
 }
