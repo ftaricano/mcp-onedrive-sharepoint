@@ -93,7 +93,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
   Errors may follow an applied write; no rollback, CAS or exactly-once guarantee.
   Omitted/default policy retains existing behavior, including large uploads.
 
+### Fixed
+
+- `upload_file` (`verify: true`): enforce fail-closed read-after-write verification requiring `remote.id === item.id`, rejecting `"."` in `isSafeDriveItemId`, rejecting non-string `remote.eTag`/`remote.cTag`, and failing closed when upload-returned `eTag`/`cTag` is missing, empty, or mismatched on read-after-write.
+- CLI (`ods`): map HTTP `507` (`InsufficientStorage` / `Quota`) to `TOOL_ERROR` (exit code `2`) instead of `TRANSIENT_ERROR`, prioritize authoritative HTTP status codes (including `404`) over message heuristics, guard `extractRetryAfter` against cyclic error chains with a `WeakSet`, and open `--file`/`--in` inputs in `ods batch` with `O_NONBLOCK` to avoid blocking on FIFOs.
+- `list_files` (`recursive: true`): require an explicit `folder` facet (`Boolean(item.folder)`) before traversing child items and reject `"."` item IDs alongside `".."`.
+
 ### Changed
+
+- Modularize `src/tools/files/` into cohesive submodules (`shared.ts`, `read.ts`, `transfer.ts`, `manage.ts`, `sharing.ts`, `integrity.ts`, `list-recursive.ts`) behind `src/tools/files/index.ts`, preserving 100% of the v1 public API, schemas, flags, and JSON output formats.
 
 - Upgrade MSAL Node to 7.0.0 and require Node.js 20 or newer.
 - Documentation: Quickstart with plain environment variables, a tools table,

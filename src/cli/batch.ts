@@ -104,7 +104,9 @@ function appendBoundedLine(lines: string[], rawLine: string): void {
 
 function readBoundedFile(inputPath: string): string[] {
   const safePath = resolveLocalPath(inputPath, { mustExist: true });
-  const fd = openSync(safePath, fsConstants.O_RDONLY);
+  const nonBlockFlag =
+    typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0;
+  const fd = openSync(safePath, fsConstants.O_RDONLY | nonBlockFlag);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new BatchInputError("Batch input path must be a regular file.");
