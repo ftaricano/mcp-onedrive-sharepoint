@@ -8,33 +8,42 @@ export function coerce(value: string | undefined): unknown {
   return value;
 }
 
-export function parseArgs(argv: string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+export interface ParsedCliArgs {
+  parsed: Record<string, unknown>;
+  rawFlagValues: Map<string, string>;
+}
+
+export function parseArgsDetailed(argv: string[]): ParsedCliArgs {
+  const parsed: Record<string, unknown> = {};
+  const rawFlagValues = new Map<string, string>();
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
 
     const eqIdx = token.indexOf("=");
-    let key: string;
-    let rawValue: string | undefined;
-
     if (eqIdx !== -1) {
-      key = token.slice(2, eqIdx);
-      rawValue = token.slice(eqIdx + 1);
+      const key = token.slice(2, eqIdx);
+      const rawValue = token.slice(eqIdx + 1);
+      parsed[key] = coerce(rawValue);
+      rawFlagValues.set(key, rawValue);
     } else {
-      key = token.slice(2);
+      const key = token.slice(2);
       const next = argv[i + 1];
       if (next !== undefined && !next.startsWith("--")) {
-        rawValue = next;
+        parsed[key] = coerce(next);
+        rawFlagValues.set(key, next);
         i++;
       } else {
-        rawValue = "true";
+        parsed[key] = coerce("true");
+        rawFlagValues.delete(key);
       }
     }
-
-    out[key] = coerce(rawValue);
   }
-  return out;
+  return { parsed, rawFlagValues };
+}
+
+export function parseArgs(argv: string[]): Record<string, unknown> {
+  return parseArgsDetailed(argv).parsed;
 }
 
 export function buildArgs(
@@ -46,7 +55,9 @@ export function buildArgs(
     try {
       payload = JSON.parse(json);
     } catch (err) {
-      throw new Error(`Invalid --json payload: ${(err as Error).message}`);
+      throw new Error(`Invalid --json payload: ${(err as Error).message}`, {
+        cause: err,
+      });
     }
     if (
       payload === null ||
@@ -67,9 +78,10 @@ export function extractText(result: unknown): string {
   const r = result as { content?: unknown };
   if (Array.isArray(r.content)) {
     return r.content
-      .map((c: any) =>
-        typeof c?.text === "string" ? c.text : JSON.stringify(c),
-      )
+      .map((c: unknown) => {
+        const text = (c as { text?: unknown } | null | undefined)?.text;
+        return typeof text === "string" ? text : JSON.stringify(c);
+      })
       .join("\n");
   }
   return JSON.stringify(result, null, 2);
