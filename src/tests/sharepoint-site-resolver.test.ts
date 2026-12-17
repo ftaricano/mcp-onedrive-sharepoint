@@ -58,7 +58,7 @@ test.afterEach(() => {
 
 test("resolve_site resolves a canonical alias locally without Graph lookup", async () => {
   const mock = createMockGraphClient();
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleResolveSite({
     site: "primary",
@@ -100,7 +100,7 @@ test("list_files accepts a site alias and resolves its drive without a raw siteI
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleListFiles({
     site: "primary",
@@ -127,7 +127,7 @@ test("list_files refuses unresolved SharePoint aliases instead of falling back t
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleListFiles({
     site: "missing-sharepoint-site",
@@ -165,7 +165,7 @@ test("list_site_lists accepts a canonical siteUrl and resolves the siteId from t
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleListSiteLists({
     siteUrl: "https://example.sharepoint.com/sites/Secondary",
@@ -203,7 +203,7 @@ test("list_drives can target a canonical site drive directly", async () => {
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   const response = (await handleListDrives({
     site: "secondary",
@@ -243,7 +243,7 @@ test("upload_file prefers the resolved SharePoint driveId for canonical site ali
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   try {
     const response = (await handleUploadFile({
@@ -295,7 +295,7 @@ test("upload_file honors explicit driveId during folder checks and upload", asyn
     }),
   });
 
-  __setGraphClientInstanceForTests(mock.client as any);
+  __setGraphClientInstanceForTests(mock.client);
 
   try {
     const response = (await handleUploadFile({

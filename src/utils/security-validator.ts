@@ -4,7 +4,7 @@ import { redactDiagnostic } from "./redaction.js";
  * Prevents path traversal, injection attacks, and validates inputs
  */
 
-import { normalize, resolve, isAbsolute } from "path";
+import { normalize, isAbsolute } from "path";
 
 export interface ValidationResult {
   isValid: boolean;
@@ -328,7 +328,7 @@ export class SecurityValidator {
   /**
    * Sanitize user input for logging
    */
-  static sanitizeForLogging(input: any): string {
+  static sanitizeForLogging(input: unknown): string {
     if (input === null || input === undefined) {
       return "null";
     }
@@ -367,7 +367,7 @@ export class SecurityValidator {
   /**
    * Validate OData query parameters
    */
-  static validateODataQuery(query: Record<string, any>): ValidationResult {
+  static validateODataQuery(query: Record<string, unknown>): ValidationResult {
     const allowedParams = [
       "$select",
       "$filter",
@@ -499,7 +499,7 @@ export class AuditLogger {
     user: string,
     resource: string,
     result: "success" | "failure",
-    details?: any,
+    details?: unknown,
   ): void {
     const entry = {
       timestamp: new Date().toISOString(),

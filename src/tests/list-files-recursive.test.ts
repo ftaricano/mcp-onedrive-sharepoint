@@ -320,7 +320,7 @@ test("list_files recursive follows safe Graph nextLink and rejects off-host next
   assert.equal(badRes.isError, true);
 });
 
-test("list_files recursive skips unsafe itemIds (including '.') and atypical items without folder facet or remoteItem shortcuts", async () => {
+test("list_files recursive skips unsafe itemIds (including '.', '%', spaces) and atypical items without folder facet or remoteItem shortcuts", async () => {
   const calls: string[] = [];
   const remoteShortcut = {
     ...makeFolder("remote-1", "ExternalLink", "/drive/root:", 3),
@@ -328,6 +328,9 @@ test("list_files recursive skips unsafe itemIds (including '.') and atypical ite
   };
   const unsafeFolder = makeFolder("../escape", "Weird", "/drive/root:", 2);
   const dotFolder = makeFolder(".", "CurrentDir", "/drive/root:", 2);
+  const percentFolder = makeFolder("dir%2Fencoded", "PercentId", "/drive/root:", 2);
+  const spaceFolder = makeFolder("dir with spaces", "SpaceId", "/drive/root:", 2);
+  const tabFolder = makeFolder("dir\twith-tab", "TabId", "/drive/root:", 2);
   const atypicalNoFacet: DriveItem = {
     ...makeFolder("atypical-1", "NoFacet", "/drive/root:", 2),
     folder: undefined,
@@ -349,6 +352,9 @@ test("list_files recursive skips unsafe itemIds (including '.') and atypical ite
               remoteShortcut,
               unsafeFolder,
               dotFolder,
+              percentFolder,
+              spaceFolder,
+              tabFolder,
               atypicalNoFacet,
               folderWithoutChildCount,
             ],
@@ -375,7 +381,7 @@ test("list_files recursive skips unsafe itemIds (including '.') and atypical ite
     "/drives/drive-acme/root/children",
     "/drives/drive-acme/items/dir-no-count/children",
   ]);
-  assert.equal(payload.itemCount, 6);
+  assert.equal(payload.itemCount, 9);
 });
 
 test("list_files fails closed on invalid maxDepth, maxItems, recursive, or recursive+pageToken before calling Graph", async () => {

@@ -16,7 +16,7 @@ interface CacheOptions {
   cleanupInterval?: number;
 }
 
-export class CacheManager<T = any> {
+export class CacheManager<T = unknown> {
   private cache: Map<string, CacheEntry<T>> = new Map();
   private readonly maxSize: number;
   private readonly defaultTTL: number;
@@ -133,7 +133,6 @@ export class CacheManager<T = any> {
    * Cleanup expired entries
    */
   cleanup(): void {
-    const now = Date.now();
     const toDelete: string[] = [];
 
     for (const [key, entry] of this.cache.entries()) {
@@ -179,7 +178,7 @@ export class CacheManager<T = any> {
 }
 
 // Specialized cache instances
-export class MetadataCache extends CacheManager<any> {
+export class MetadataCache extends CacheManager<unknown> {
   constructor() {
     super({
       maxSize: 500,
@@ -193,7 +192,7 @@ export class MetadataCache extends CacheManager<any> {
   }
 }
 
-export class SearchCache extends CacheManager<any[]> {
+export class SearchCache extends CacheManager<unknown[]> {
   constructor() {
     super({
       maxSize: 50,
@@ -202,13 +201,13 @@ export class SearchCache extends CacheManager<any[]> {
     });
   }
 
-  generateKey(query: string, filters?: Record<string, any>): string {
+  generateKey(query: string, filters?: Record<string, unknown>): string {
     const filterStr = filters ? JSON.stringify(filters) : "";
     return `search:${query}:${filterStr}`;
   }
 }
 
-export class DriveCache extends CacheManager<any> {
+export class DriveCache extends CacheManager<unknown> {
   constructor() {
     super({
       maxSize: 100,

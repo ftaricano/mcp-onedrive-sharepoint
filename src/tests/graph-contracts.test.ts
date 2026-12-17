@@ -21,6 +21,19 @@ import { GraphClient } from "../graph/client.js";
 import { redactOutput } from "../utils/redaction.js";
 import { metadataCache } from "../utils/cache-manager.js";
 
+type GraphClientWithMockAxios = {
+  axios: {
+    get: () => Promise<{ data: unknown; headers: Record<string, string> }>;
+  };
+};
+
+function setMockAxiosGet(
+  client: GraphClient,
+  get: () => Promise<{ data: unknown; headers: Record<string, string> }>,
+): void {
+  (client as unknown as GraphClientWithMockAxios).axios = { get };
+}
+
 test.afterEach(() => {
   metadataCache.clear();
 });
@@ -196,14 +209,12 @@ test("GraphClient.get throws when Graph returns a fulfilled response containing 
   const endpoint = "/sites/site-1/lists";
   const params = { $top: "5" };
 
-  (client as any).axios = {
-    get: async () => ({
-      data: {
-        error: { code: "accessDenied", message: "Access denied" },
-      },
-      headers: {},
-    }),
-  };
+  setMockAxiosGet(client, async () => ({
+    data: {
+      error: { code: "accessDenied", message: "Access denied" },
+    },
+    headers: {},
+  }));
 
   await assert.rejects(client.get(endpoint, params), (error: unknown) => {
     assert.ok(error instanceof GraphApiError);
@@ -220,14 +231,12 @@ test("GraphClient.get throws when Graph returns a fulfilled response containing 
 test("GraphClient.get preserves success payloads", async () => {
   const client = new GraphClient();
 
-  (client as any).axios = {
-    get: async () => ({
-      data: {
-        value: [{ id: "item-1" }],
-      },
-      headers: {},
-    }),
-  };
+  setMockAxiosGet(client, async () => ({
+    data: {
+      value: [{ id: "item-1" }],
+    },
+    headers: {},
+  }));
 
   const response = await client.get<{ id: string }>("/sites/site-1/lists", {
     $top: "1",
@@ -240,16 +249,14 @@ test("GraphClient.get preserves success payloads", async () => {
 test("GraphClient.getAllPages truncates at maxItems and emits metadata", async () => {
   const client = new GraphClient();
 
-  (client as any).axios = {
-    get: async () => ({
-      data: {
-        value: [{ id: "a" }, { id: "b" }, { id: "c" }],
-        "@odata.nextLink":
-          "https://graph.microsoft.com/v1.0/me/drive/root/children?$skiptoken=x",
-      },
-      headers: {},
-    }),
-  };
+  setMockAxiosGet(client, async () => ({
+    data: {
+      value: [{ id: "a" }, { id: "b" }, { id: "c" }],
+      "@odata.nextLink":
+        "https://graph.microsoft.com/v1.0/me/drive/root/children?$skiptoken=x",
+    },
+    headers: {},
+  }));
 
   const response = await client.getAllPages<{ id: string }>(
     "/me/drive/root/children",
@@ -267,16 +274,14 @@ test("GraphClient.getAllPages truncates at maxItems and emits metadata", async (
 test("GraphClient.getAllPages truncates at maxPages and emits metadata", async () => {
   const client = new GraphClient();
 
-  (client as any).axios = {
-    get: async () => ({
-      data: {
-        value: [{ id: "a" }],
-        "@odata.nextLink":
-          "https://graph.microsoft.com/v1.0/me/drive/root/children?$skiptoken=x",
-      },
-      headers: {},
-    }),
-  };
+  setMockAxiosGet(client, async () => ({
+    data: {
+      value: [{ id: "a" }],
+      "@odata.nextLink":
+        "https://graph.microsoft.com/v1.0/me/drive/root/children?$skiptoken=x",
+    },
+    headers: {},
+  }));
 
   const response = await client.getAllPages<{ id: string }>(
     "/me/drive/root/children",
@@ -305,12 +310,10 @@ test("GraphClient.getAllPages returns full result when within caps", async () =>
   ];
   let call = 0;
 
-  (client as any).axios = {
-    get: async () => ({
-      data: pages[call++],
-      headers: {},
-    }),
-  };
+  setMockAxiosGet(client, async () => ({
+    data: pages[call++],
+    headers: {},
+  }));
 
   const response = await client.getAllPages<{ id: string }>(
     "/me/drive/root/children",

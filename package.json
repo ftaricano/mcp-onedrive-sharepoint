@@ -32,7 +32,7 @@
     "spcall": "./scripts/spcall.sh",
     "setup-auth": "./scripts/with-onepassword-graph-env.sh npx tsx src/auth/setup-auth.ts",
     "test": "npm run build && MCP_LOCAL_FILE_ROOT=/ node --test build/tests/*.test.js",
-    "lint": "eslint . --max-warnings 393",
+    "lint": "eslint . --max-warnings 0",
     "ci": "npm run build && npm run lint && npm test",
     "format": "prettier --write \"src/**/*.ts\" README.md SECURITY.md scripts/*.mjs"
   },

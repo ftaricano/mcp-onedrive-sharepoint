@@ -351,7 +351,7 @@ function standaloneAuthenticationEnd(
   if (parameters) return valueStart + /^[^\r\n]*/.exec(tail)![0].length;
   // No lookahead on subsequent prose: the FIRST token is always the credential.
   // Consume an existing mask too, making subsequent passes stable.
-  const opaque = /^(?:\*\*\*|[A-Za-z0-9._~+\/-]+=*)/.exec(tail);
+  const opaque = /^(?:\*\*\*|[A-Za-z0-9._~+/-]+=*)/.exec(tail);
   return opaque ? valueStart + opaque[0].length : null;
 }
 
@@ -426,7 +426,7 @@ function redactString(
           ? readAuthenticationHeader(
               value,
               valueStart,
-              quoted || /[\[{,]\s*$/.test(value.slice(0, start)),
+              quoted || /[[{,]\s*$/.test(value.slice(0, start)),
             )
           : readValue(value, valueStart));
       const quote = raw[0] === '"' || raw[0] === "'" ? raw[0] : "";

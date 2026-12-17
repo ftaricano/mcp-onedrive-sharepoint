@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { type GraphClient } from "../../graph/client.js";
 
 export type ToolEnvelope = {
   content: Array<{ type: string; text: string }>;
@@ -21,21 +22,24 @@ type MockMethod =
   | "uploadFile"
   | "downloadFile";
 
-type MockHandlers = Partial<Record<MockMethod, (...args: any[]) => any>>;
+type MockMethodFn = (...args: never[]) => unknown;
+type MockHandlers = Partial<Record<MockMethod, MockMethodFn>>;
 
-export function parsePayload<T = any>(response: ToolEnvelope): T {
+export function parsePayload<T = ReturnType<typeof JSON.parse>>(
+  response: ToolEnvelope,
+): T {
   return JSON.parse(response.content[0].text) as T;
 }
 
 export function createMockGraphClient(handlers: MockHandlers = {}) {
-  const calls: Array<{ method: MockMethod; args: any[] }> = [];
+  const calls: Array<{ method: MockMethod; args: unknown[] }> = [];
 
   const makeMethod = (method: MockMethod) => {
-    return async (...args: any[]) => {
+    return async (...args: unknown[]) => {
       calls.push({ method, args });
       const handler = handlers[method];
       if (handler) {
-        return await handler(...args);
+        return await (handler as (...callArgs: unknown[]) => unknown)(...args);
       }
 
       return { success: true };
@@ -52,7 +56,7 @@ export function createMockGraphClient(handlers: MockHandlers = {}) {
       uploadFile: makeMethod("uploadFile"),
       downloadFile: makeMethod("downloadFile"),
       cleanup: () => {},
-    },
+    } as unknown as GraphClient,
     methodCalls(method: MockMethod) {
       return calls.filter((call) => call.method === method);
     },

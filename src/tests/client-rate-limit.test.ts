@@ -13,13 +13,22 @@ import { GraphClient, MAX_RETRY_AFTER_SECONDS } from "../graph/client.js";
  * safely, reject NaN/negative values, and clamp to MAX_RETRY_AFTER_SECONDS.
  */
 
-// `updateRateLimitInfo` and `rateLimitDelay` are private; exercise them via a
-// typed cast, matching the existing `(client as any)` pattern in
-// graph-contracts.test.ts. Construction is inert (no network) so this is safe.
+type GraphClientRateLimitInternals = {
+  rateLimitDelay: number;
+  updateRateLimitInfo(response: { headers: Record<string, unknown> }): void;
+};
+
+function asRateLimitInternals(
+  client: GraphClient,
+): GraphClientRateLimitInternals {
+  return client as unknown as GraphClientRateLimitInternals;
+}
+
 function delayForRetryAfter(retryAfter: unknown): number {
   const client = new GraphClient();
-  (client as any).updateRateLimitInfo({ headers: { "retry-after": retryAfter } });
-  return (client as any).rateLimitDelay as number;
+  const internals = asRateLimitInternals(client);
+  internals.updateRateLimitInfo({ headers: { "retry-after": retryAfter } });
+  return internals.rateLimitDelay;
 }
 
 const MAX_DELAY_MS = MAX_RETRY_AFTER_SECONDS * 1000;
@@ -59,7 +68,8 @@ test("negative or zero Retry-After does not become an absurd delay", () => {
 
 test("absent Retry-After header clears any pending rate-limit delay", () => {
   const client = new GraphClient();
-  (client as any).rateLimitDelay = 42_000;
-  (client as any).updateRateLimitInfo({ headers: {} });
-  assert.equal((client as any).rateLimitDelay, 0);
+  const internals = asRateLimitInternals(client);
+  internals.rateLimitDelay = 42_000;
+  internals.updateRateLimitInfo({ headers: {} });
+  assert.equal(internals.rateLimitDelay, 0);
 });

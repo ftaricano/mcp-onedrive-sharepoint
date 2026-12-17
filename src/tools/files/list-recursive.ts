@@ -7,6 +7,7 @@ import {
   buildDriveItemEndpoint,
   describeDriveTarget,
 } from "../../graph/resource-resolver.js";
+import { isSafeDriveItemId } from "./integrity.js";
 
 export const DEFAULT_RECURSIVE_MAX_DEPTH = 3;
 export const MIN_RECURSIVE_MAX_DEPTH = 1;
@@ -37,7 +38,6 @@ export interface RecursiveListParams {
 }
 
 type ExtendedDriveItem = DriveItem & { remoteItem?: unknown; package?: unknown };
-const UNSAFE_ITEM_ID_RE = /[/?#\\\u0000-\u001f\u007f]|\.\./;
 
 const validationError = (message: string): GraphApiError =>
   new GraphApiError({ error: { code: "InvalidRequest", message } }, "list_files", 400);
@@ -62,12 +62,6 @@ export function parseRecursiveListOptions(args: Record<string, unknown>): Recurs
   }
   return { recursive, maxDepth, maxItems };
 }
-
-const isSafeItemId = (id: unknown): id is string =>
-  typeof id === "string" &&
-  id.length > 0 &&
-  id !== "." &&
-  !UNSAFE_ITEM_ID_RE.test(id);
 
 const isTraversableFolder = (item: ExtendedDriveItem): boolean =>
   Boolean(item.folder) &&
@@ -125,19 +119,19 @@ export async function listFilesRecursively(
 
       if (current.depth === 1) {
         for (const item of items) {
-          if (isSafeItemId(item.parentReference?.id)) visitedFolderIds.add(item.parentReference.id);
+          if (isSafeDriveItemId(item.parentReference?.id)) visitedFolderIds.add(item.parentReference.id);
         }
       }
 
       for (const rawItem of items) {
         const item = rawItem as ExtendedDriveItem;
-        if (isSafeItemId(item.id) && seenItemIds.has(item.id)) continue;
+        if (isSafeDriveItemId(item.id) && seenItemIds.has(item.id)) continue;
         if (collected.length >= maxItems) { truncatedByItems = true; break; }
 
         collected.push(mapDriveItem(item, current.depth));
-        if (isSafeItemId(item.id)) seenItemIds.add(item.id);
+        if (isSafeDriveItemId(item.id)) seenItemIds.add(item.id);
 
-        if (isTraversableFolder(item) && isSafeItemId(item.id) && !visitedFolderIds.has(item.id)) {
+        if (isTraversableFolder(item) && isSafeDriveItemId(item.id) && !visitedFolderIds.has(item.id)) {
           if (current.depth < maxDepth) {
             visitedFolderIds.add(item.id);
             queue.push({

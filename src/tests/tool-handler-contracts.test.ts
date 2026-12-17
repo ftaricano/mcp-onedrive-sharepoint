@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import { redactOutput } from "../utils/redaction.js";
-import { __setGraphClientInstanceForTests } from "../graph/client.js";
+import {
+  type GraphClient,
+  __setGraphClientInstanceForTests,
+} from "../graph/client.js";
 import {
   __setUtilityDependenciesForTests,
   handleHealthCheck,
@@ -87,7 +90,7 @@ test("health_check handler returns centralized MCP contract on success", async (
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleHealthCheck({
     includeUserInfo: true,
@@ -111,7 +114,7 @@ test("health_check handler returns centralized MCP contract on error", async () 
     }),
   });
 
-  __setGraphClientInstanceForTests({ cleanup: () => {} } as any);
+  __setGraphClientInstanceForTests({ cleanup: () => {} } as unknown as GraphClient);
 
   const response = (await handleHealthCheck({})) as ToolEnvelope;
 
@@ -142,7 +145,7 @@ test("list_files handler returns centralized MCP contract on success", async () 
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleListFiles({
     path: "/Docs",
@@ -166,7 +169,7 @@ test("list_files handler surfaces Graph error payloads instead of masking them a
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleListFiles({
     path: "/Docs",
@@ -202,7 +205,7 @@ test("upload_file handler returns centralized MCP contract on success", async ()
         _endpoint: string,
         _uploadPath: string,
         fileName: string,
-        _options: any,
+        _options: unknown,
       ) => ({
         success: true,
         data: {
@@ -214,7 +217,7 @@ test("upload_file handler returns centralized MCP contract on success", async ()
         },
       }),
       cleanup: () => {},
-    } as any);
+    } as unknown as GraphClient);
 
     const response = (await handleUploadFile({
       localPath,
@@ -241,7 +244,7 @@ test("upload_file handler preserves JSON error envelope via centralized helper",
     },
     post: async () => ({ success: false }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleUploadFile({
     localPath: "/tmp/non-existent-upload.txt",
@@ -286,7 +289,7 @@ test("discover_sites handler returns centralized MCP contract on success", async
       };
     },
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleDiscoverSites({
     search: "fin",
@@ -310,7 +313,7 @@ test("discover_sites handler surfaces Graph error payloads instead of returning 
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleDiscoverSites({
     search: "fin",
@@ -349,7 +352,7 @@ test("list_site_lists handler returns centralized MCP contract on success", asyn
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleListSiteLists({
     siteId: "site-1",
@@ -372,7 +375,7 @@ test("list_site_lists handler surfaces Graph error payloads instead of returning
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleListSiteLists({
     siteId: "site-1",
@@ -390,7 +393,7 @@ test("list_items handler returns centralized MCP contract on error", async () =>
       throw new Error("graph down");
     },
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleListItems({
     siteId: "site-1",
@@ -411,7 +414,7 @@ test("search_files handler surfaces Graph error payloads instead of masking them
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleSearchFiles({
     query: "budget",
@@ -431,7 +434,7 @@ test("sync_folder handler returns centralized MCP contract on success", async ()
     __setGraphClientInstanceForTests({
       get: async () => ({ success: true, data: { value: [] } }),
       cleanup: () => {},
-    } as any);
+    } as unknown as GraphClient);
 
     const response = (await handleSyncFolder({
       localPath,
@@ -451,7 +454,7 @@ test("sync_folder handler returns centralized MCP contract on success", async ()
 });
 
 test("batch_file_operations handler returns centralized MCP contract on error", async () => {
-  __setGraphClientInstanceForTests({ cleanup: () => {} } as any);
+  __setGraphClientInstanceForTests({ cleanup: () => {} } as unknown as GraphClient);
 
   const response = (await handleBatchFileOperations({
     operations: [],
@@ -473,7 +476,7 @@ test("excel_operations handler returns centralized MCP contract on success", asy
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleExcelOperations({
     itemId: "file-1",
@@ -489,7 +492,7 @@ test("excel_operations handler returns centralized MCP contract on success", asy
 });
 
 test("excel_analysis handler returns centralized MCP contract on error", async () => {
-  __setGraphClientInstanceForTests({ cleanup: () => {} } as any);
+  __setGraphClientInstanceForTests({ cleanup: () => {} } as unknown as GraphClient);
 
   const response = (await handleExcelAnalysis({
     analysisType: "used_range",
@@ -518,7 +521,7 @@ test("advanced_share handler returns centralized MCP contract on success", async
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleAdvancedShare({
     itemId: "item-1",
@@ -535,7 +538,7 @@ test("advanced_share handler returns centralized MCP contract on success", async
 });
 
 test("manage_permissions handler returns centralized MCP contract on error", async () => {
-  __setGraphClientInstanceForTests({ cleanup: () => {} } as any);
+  __setGraphClientInstanceForTests({ cleanup: () => {} } as unknown as GraphClient);
 
   const response = (await handleManagePermissions({
     action: "list",
@@ -583,7 +586,7 @@ test("storage_analytics handler returns centralized MCP contract on success", as
       };
     },
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
 
   const response = (await handleStorageAnalytics({
     analysisType: "summary",
@@ -598,7 +601,7 @@ test("storage_analytics handler returns centralized MCP contract on success", as
 });
 
 test("version_management handler returns centralized MCP contract on error", async () => {
-  __setGraphClientInstanceForTests({ cleanup: () => {} } as any);
+  __setGraphClientInstanceForTests({ cleanup: () => {} } as unknown as GraphClient);
 
   const response = (await handleVersionManagement({
     action: "list",
@@ -637,7 +640,7 @@ for (const cliSecondPass of [false, true]) {
         };
       },
       cleanup: () => {},
-    } as any);
+    } as unknown as GraphClient);
     const first = (await handleListFiles({
       driveId: "drive-1",
       limit: 1,
@@ -677,7 +680,7 @@ test("list_files rejects a nextLink outside the requested collection", async () 
       },
     }),
     cleanup: () => {},
-  } as any);
+  } as unknown as GraphClient);
   const response = (await handleListFiles({
     driveId: "drive-1",
   })) as ToolEnvelope;

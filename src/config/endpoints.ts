@@ -77,7 +77,7 @@ export const ENDPOINTS = {
 // Helper function to build URLs with path parameters and OData query parameters.
 export function buildUrl(
   endpoint: string,
-  params: Record<string, string> = {},
+  params: Record<string, unknown> = {},
   useBase = true,
 ): string {
   let url = endpoint;

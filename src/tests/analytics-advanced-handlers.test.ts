@@ -95,7 +95,7 @@ test("storage_analytics covers summary, duplicates, large_files, file_types, det
     ],
   };
 
-  const versionMap: Record<string, any> = {
+  const versionMap: Record<string, unknown> = {
     "/me/drive/items/file-a/versions": {
       value: [
         { id: "current", size: 200 },
@@ -152,7 +152,7 @@ test("storage_analytics covers summary, duplicates, large_files, file_types, det
         throw new Error(`Unexpected GET ${endpoint}`);
       },
     });
-    __setGraphClientInstanceForTests(mock.client as any);
+    __setGraphClientInstanceForTests(mock.client);
 
     const response = (await handleStorageAnalytics({
       analysisType,
@@ -161,7 +161,7 @@ test("storage_analytics covers summary, duplicates, large_files, file_types, det
       ...extraArgs,
     })) as ToolEnvelope;
 
-    return { payload: parsePayload<any>(response), mock };
+    return { payload: parsePayload(response), mock };
   };
 
   let result = await runAnalysis("summary");
@@ -229,14 +229,14 @@ test("version_management covers list, restore, delete, cleanup, compare, and inv
       throw new Error(`Unexpected GET ${endpoint}`);
     },
   });
-  __setGraphClientInstanceForTests(listMock.client as any);
+  __setGraphClientInstanceForTests(listMock.client);
 
   let response = (await handleVersionManagement({
     itemPath: "Docs/report.docx",
     siteId: "site-1",
     action: "list",
   })) as ToolEnvelope;
-  let payload = parsePayload<any>(response);
+  let payload = parsePayload(response);
   assert.equal(payload.versionCount, 2);
   assert.equal(payload.file.name, "report.docx");
 
@@ -249,14 +249,14 @@ test("version_management covers list, restore, delete, cleanup, compare, and inv
       return { success: true };
     },
   });
-  __setGraphClientInstanceForTests(restoreMock.client as any);
+  __setGraphClientInstanceForTests(restoreMock.client);
 
   response = (await handleVersionManagement({
     itemId: "item-1",
     action: "restore",
     versionId: "2.0",
   })) as ToolEnvelope;
-  payload = parsePayload<any>(response);
+  payload = parsePayload(response);
   assert.equal(payload.restoredVersion, "2.0");
 
   const deleteMock = createMockGraphClient({
@@ -265,14 +265,14 @@ test("version_management covers list, restore, delete, cleanup, compare, and inv
       return { success: true };
     },
   });
-  __setGraphClientInstanceForTests(deleteMock.client as any);
+  __setGraphClientInstanceForTests(deleteMock.client);
 
   response = (await handleVersionManagement({
     itemId: "item-1",
     action: "delete",
     versionId: "1.0",
   })) as ToolEnvelope;
-  payload = parsePayload<any>(response);
+  payload = parsePayload(response);
   assert.equal(payload.deletedVersion, "1.0");
 
   const cleanupMock = createMockGraphClient({
@@ -317,14 +317,14 @@ test("version_management covers list, restore, delete, cleanup, compare, and inv
       return { success: true };
     },
   });
-  __setGraphClientInstanceForTests(cleanupMock.client as any);
+  __setGraphClientInstanceForTests(cleanupMock.client);
 
   response = (await handleVersionManagement({
     itemId: "item-1",
     action: "cleanup",
     keepVersions: 2,
   })) as ToolEnvelope;
-  payload = parsePayload<any>(response);
+  payload = parsePayload(response);
   assert.equal(payload.deletedCount, 1);
   assert.equal(payload.failedDeletions.length, 1);
   assert.equal(payload.failedDeletions[0].id, "2.0");
@@ -358,7 +358,7 @@ test("version_management covers list, restore, delete, cleanup, compare, and inv
       throw new Error(`Unexpected GET ${endpoint}`);
     },
   });
-  __setGraphClientInstanceForTests(compareMock.client as any);
+  __setGraphClientInstanceForTests(compareMock.client);
 
   response = (await handleVersionManagement({
     itemId: "item-1",
@@ -366,12 +366,12 @@ test("version_management covers list, restore, delete, cleanup, compare, and inv
     versionId: "1.0",
     compareVersionId: "3.0",
   })) as ToolEnvelope;
-  payload = parsePayload<any>(response);
+  payload = parsePayload(response);
   assert.equal(payload.comparison.differences.sizeDifference, 15);
   assert.equal(payload.comparison.differences.daysBetween, 3);
 
   const invalidMock = createMockGraphClient();
-  __setGraphClientInstanceForTests(invalidMock.client as any);
+  __setGraphClientInstanceForTests(invalidMock.client);
 
   response = (await handleVersionManagement({
     itemId: "item-1",

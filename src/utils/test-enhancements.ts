@@ -12,7 +12,6 @@ import {
   CacheManager,
   metadataCache,
   searchCache,
-  driveCache,
 } from "./cache-manager.js";
 
 export class EnhancementTester {

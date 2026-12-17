@@ -141,7 +141,7 @@ export class SharePointValidator {
    */
   static validateSiteId(siteId: string): boolean {
     // SharePoint site IDs are typically in format: {hostname},{guid},{guid}
-    const siteIdPattern = /^[a-zA-Z0-9\-\.]+,[a-f0-9\-]+,[a-f0-9\-]+$/;
+    const siteIdPattern = /^[a-zA-Z0-9-.]+,[a-f0-9-]+,[a-f0-9-]+$/;
     return siteIdPattern.test(siteId);
   }
 
@@ -299,7 +299,7 @@ export class ExcelValidator {
     let sanitized = name;
 
     // Excel worksheet name limitations
-    const invalidChars = /[\\\/\*\?\[\]:]/g;
+    const invalidChars = /[\\/*?[\]:]/g;
     const maxLength = 31;
 
     if (invalidChars.test(sanitized)) {
@@ -327,7 +327,7 @@ export class ExcelValidator {
   /**
    * Validates a 2D array of values for Excel
    */
-  static validateValues(values: any[][]): { valid: boolean; errors: string[] } {
+  static validateValues(values: unknown[][]): { valid: boolean; errors: string[] } {
     const errors: string[] = [];
 
     if (!Array.isArray(values)) {
@@ -516,10 +516,10 @@ export class InputSanitizer {
    * Sanitizes an object for safe JSON serialization
    */
   static sanitizeObject(
-    obj: any,
+    obj: unknown,
     maxDepth: number = 10,
     currentDepth: number = 0,
-  ): any {
+  ): unknown {
     if (currentDepth >= maxDepth) {
       return "[Max depth reached]";
     }
@@ -541,7 +541,7 @@ export class InputSanitizer {
       );
     }
 
-    const sanitized: any = {};
+    const sanitized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj)) {
       // Skip circular references
       if (value === obj) {

@@ -4,7 +4,14 @@ import { sharepointTools, sharepointHandlers } from "./sharepoint/index.js";
 import { utilityTools, utilityHandlers } from "./utils/index.js";
 import { advancedTools, advancedHandlers } from "./advanced/index.js";
 
-export type ToolHandler = (args: any) => Promise<any>;
+export interface ToolResult {
+  content: Array<{ type: string; text: string }>;
+  isError?: boolean;
+  [x: string]: unknown;
+}
+export type ToolHandler = (
+  args: Record<string, unknown>,
+) => Promise<ToolResult>;
 export type ToolProfile = "core" | "full";
 
 export interface ToolRegistry {

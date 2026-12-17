@@ -147,7 +147,7 @@ export interface Site {
   siteCollection?: {
     hostname: string;
   };
-  root?: {};
+  root?: Record<string, unknown>;
   sharepointIds?: {
     siteId: string;
     siteUrl: string;
@@ -246,7 +246,7 @@ export interface ListItem {
     id: string;
     name: string;
   };
-  fields: Record<string, any>;
+  fields: Record<string, unknown>;
   sharepointIds: {
     listId: string;
     listItemId: string;
@@ -285,14 +285,14 @@ export interface WorkbookRange {
   rowCount: number;
   columnIndex: number;
   rowIndex: number;
-  values: any[][];
-  formulas: any[][];
-  formulasLocal: any[][];
-  formulasR1C1: any[][];
+  values: unknown[][];
+  formulas: unknown[][];
+  formulasLocal: unknown[][];
+  formulasR1C1: unknown[][];
   hidden: boolean;
-  numberFormat: any[][];
-  text: any[][];
-  valueTypes: any[][];
+  numberFormat: unknown[][];
+  text: unknown[][];
+  valueTypes: unknown[][];
   format?: {
     fill: {
       color: string;
@@ -305,7 +305,7 @@ export interface WorkbookRange {
       size: number;
       underline: string;
     };
-    borders: any;
+    borders: unknown;
     protection: {
       formulaHidden: boolean;
       locked: boolean;
@@ -348,7 +348,7 @@ export interface WorkbookTableColumn {
   id: string;
   name: string;
   index: number;
-  values: any[][];
+  values: unknown[][];
   filter?: {
     criteria: {
       filterOn: string;
@@ -363,7 +363,7 @@ export interface WorkbookTableColumn {
 
 export interface WorkbookTableRow {
   index: number;
-  values: any[][];
+  values: unknown[][];
 }
 
 export interface WorkbookChart {
@@ -374,9 +374,9 @@ export interface WorkbookChart {
   left: number;
   top: number;
   axes: {
-    categoryAxis: any;
-    seriesAxis: any;
-    valueAxis: any;
+    categoryAxis: unknown;
+    seriesAxis: unknown;
+    valueAxis: unknown;
   };
   dataLabels: {
     position: string;
@@ -397,7 +397,7 @@ export interface WorkbookChart {
     visible: boolean;
     position: string;
   };
-  series: any[];
+  series: unknown[];
   title: {
     text: string;
     visible: boolean;
@@ -414,7 +414,7 @@ export interface WorkbookNamedItem {
   comment?: string;
   scope: string;
   type: string;
-  value: any;
+  value: unknown;
   visible: boolean;
   worksheet?: {
     id: string;
@@ -464,14 +464,14 @@ export interface BatchRequest {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   url: string;
   headers?: Record<string, string>;
-  body?: any;
+  body?: unknown;
 }
 
 export interface BatchResponse {
   id: string;
   status: number;
   headers?: Record<string, string>;
-  body?: any;
+  body?: unknown;
 }
 
 // Configuration and metadata
@@ -492,7 +492,7 @@ export interface SiteInformation {
   createdDateTime: string;
   lastModifiedDateTime: string;
   isPersonalSite: boolean;
-  root?: any;
+  root?: Record<string, unknown>;
 }
 
 // Utility types
