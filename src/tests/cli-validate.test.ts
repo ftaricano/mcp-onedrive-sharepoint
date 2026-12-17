@@ -390,11 +390,21 @@ test("CLI exits with code 2 on validation failure without calling bootstrap or h
   assert.equal(exitCode, 2);
   assert.equal(bootstrapCalls, 0);
   assert.equal(handlerCalls, 0);
-  assert.equal(stdout.read(), "");
-  assert.match(stderr.read(), /Invalid arguments for "upload_file":/);
+  const envelope = JSON.parse(stdout.read());
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, "INVALID_ARGS");
+  assert.equal(envelope.error.retryable, false);
+  assert.equal(envelope.error.tool, "upload_file");
+  assert.match(envelope.error.message, /Invalid arguments for "upload_file":/);
+  assert.match(envelope.error.message, /Unknown argument "--unknownFlag"/);
+  assert.match(envelope.error.message, /Missing required argument "--remotePath"/);
+  assert.match(envelope.error.hint, /ods schema upload_file/);
+  assert.match(
+    stderr.read(),
+    /^Error \[INVALID_ARGS\]: Invalid arguments for "upload_file":/,
+  );
   assert.match(stderr.read(), /Unknown argument "--unknownFlag"/);
   assert.match(stderr.read(), /Missing required argument "--remotePath"/);
-  assert.match(stderr.read(), /ods schema upload_file/);
 });
 
 test("CLI passes resolved aliases to handler and preserves JSON stdout on success", async () => {
@@ -461,11 +471,21 @@ test("CLI subprocess fails closed with exit code 2 before auth when env credenti
   }
 
   assert.equal(exitStatus, 2);
-  assert.equal(stdoutText, "");
-  assert.match(stderrText, /Invalid arguments for "upload_file":/);
+  const envelope = JSON.parse(stdoutText);
+  assert.equal(envelope.ok, false);
+  assert.equal(envelope.error.code, "INVALID_ARGS");
+  assert.equal(envelope.error.retryable, false);
+  assert.equal(envelope.error.tool, "upload_file");
+  assert.match(envelope.error.message, /Invalid arguments for "upload_file":/);
+  assert.match(envelope.error.message, /Missing required argument "--remotePath"/);
+  assert.match(envelope.error.message, /Invalid value for "--retryPolicy"/);
+  assert.match(envelope.error.hint, /ods schema upload_file/);
+  assert.match(
+    stderrText,
+    /^Error \[INVALID_ARGS\]: Invalid arguments for "upload_file":/,
+  );
   assert.match(stderrText, /Missing required argument "--remotePath"/);
   assert.match(stderrText, /Invalid value for "--retryPolicy"/);
-  assert.match(stderrText, /ods schema upload_file/);
 });
 
 // --- B1 regression: preserve raw string flag text for string schema properties ---

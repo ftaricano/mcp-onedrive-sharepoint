@@ -164,8 +164,12 @@ test("ods stderr masks sensitive command text before writing", () => {
       encoding: "utf8",
       env: { MCP_TOOL_PROFILE: "core" },
     });
-    assert.equal(child.status, 1);
-    assert.equal(child.stdout, "");
+    assert.equal(child.status, 2);
+    const envelope = JSON.parse(child.stdout);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+    assert.ok(!child.stdout.includes(canary));
+    assert.ok(child.stdout.includes("***"));
     assert.ok(!child.stderr.includes(canary));
     assert.ok(child.stderr.includes("***"));
     if (input.startsWith("https:")) assert.ok(child.stderr.includes(base));
@@ -277,8 +281,12 @@ for (const layers of [1, 2]) {
         env: { MCP_TOOL_PROFILE: "core" },
       },
     );
-    assert.equal(child.status, 1);
-    assert.equal(child.stdout, "");
+    assert.equal(child.status, 2);
+    const envelope = JSON.parse(child.stdout);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+    assert.ok(!child.stdout.includes(canary));
+    assert.ok(child.stdout.includes("***"));
     assert.ok(!child.stderr.includes(canary));
     assert.ok(child.stderr.includes("***"));
   });
@@ -354,8 +362,12 @@ for (const header of ["Authorization", "Proxy-Authorization"]) {
           [fileURLToPath(new URL("../cli.js", import.meta.url)), diagnostic],
           { encoding: "utf8", env: { MCP_TOOL_PROFILE: "core" } },
         );
-        assert.equal(child.status, 1);
-        assert.equal(child.stdout, "");
+        assert.equal(child.status, 2);
+        const cliEnvelope = JSON.parse(child.stdout);
+        assert.equal(cliEnvelope.ok, false);
+        assert.equal(cliEnvelope.error.code, "UNKNOWN_TOOL");
+        assert.ok(!child.stdout.includes(canary));
+        assert.ok(child.stdout.includes("***"));
         assert.ok(!child.stderr.includes(canary));
         assert.ok(child.stderr.includes("***"));
       });
@@ -583,8 +595,12 @@ test("CLI masks generic quoted assignments before bootstrap", () => {
       [fileURLToPath(new URL("../cli.js", import.meta.url)), diagnostic],
       { encoding: "utf8", env: { MCP_TOOL_PROFILE: "core" } },
     );
-    assert.equal(child.status, 1);
-    assert.equal(child.stdout, "");
+    assert.equal(child.status, 2);
+    const envelope = JSON.parse(child.stdout);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+    assert.ok(!child.stdout.includes(canary));
+    assert.ok(child.stdout.includes("***"));
     assert.ok(!child.stderr.includes(canary));
     assert.ok(child.stderr.includes("***"));
   }
@@ -746,10 +762,14 @@ for (const header of authenticationHeaders) {
           [fileURLToPath(new URL("../cli.js", import.meta.url)), line],
           { encoding: "utf8", env: { MCP_TOOL_PROFILE: "core" } },
         );
-        assert.equal(child.status, 1);
-        assert.equal(child.stdout, "");
-        for (const sentinel of parameterCanaries)
+        assert.equal(child.status, 2);
+        const envelope = JSON.parse(child.stdout);
+        assert.equal(envelope.ok, false);
+        assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+        for (const sentinel of parameterCanaries) {
+          assert.ok(!child.stdout.includes(sentinel));
           assert.ok(!child.stderr.includes(sentinel));
+        }
         assert.ok(child.stderr.includes(`${scheme} ***`));
       });
     }
@@ -845,8 +865,11 @@ for (const originalScheme of authenticationSchemes) {
         ],
         { encoding: "utf8", env: { MCP_TOOL_PROFILE: "core" } },
       );
-      assert.equal(child.status, 1);
-      assert.equal(child.stdout, "");
+      assert.equal(child.status, 2);
+      const envelope = JSON.parse(child.stdout);
+      assert.equal(envelope.ok, false);
+      assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+      assert.ok(!child.stdout.includes(canary));
       assert.ok(!child.stderr.includes(canary));
       assert.ok(child.stderr.includes(`${originalScheme} ***`));
     });
@@ -960,8 +983,11 @@ for (const scheme of proseSchemes) {
           env: { MCP_TOOL_PROFILE: "core" },
         },
       );
-      assert.equal(child.status, 1);
-      assert.equal(child.stdout, "");
+      assert.equal(child.status, 2);
+      const envelope = JSON.parse(child.stdout);
+      assert.equal(envelope.ok, false);
+      assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+      assert.ok(!child.stdout.includes(canary));
       assert.ok(!child.stderr.includes(canary));
       assert.ok(child.stderr.includes(`${scheme} *** expired`));
     });
@@ -1086,8 +1112,11 @@ for (const registeredScheme of authenticationSchemeCatalog) {
             [fileURLToPath(new URL("../cli.js", import.meta.url)), diagnostic],
             { encoding: "utf8", env: { MCP_TOOL_PROFILE: "core" } },
           );
-          assert.equal(child.status, 1);
-          assert.equal(child.stdout, "");
+          assert.equal(child.status, 2);
+          const envelope = JSON.parse(child.stdout);
+          assert.equal(envelope.ok, false);
+          assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+          assert.ok(!child.stdout.includes(canary));
           assert.ok(!child.stderr.includes(canary));
           assert.ok(child.stderr.includes(`${scheme} ***${suffix}`));
         });
@@ -1515,7 +1544,12 @@ test("round 13 CLI stderr omits continuation cursors before bootstrap", () => {
       encoding: "utf8",
       env: { PATH: process.env.PATH, MCP_TOOL_PROFILE: "core" },
     });
-    assert.equal(child.status, 1);
+    assert.equal(child.status, 2);
+    const envelope = JSON.parse(child.stdout);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, "UNKNOWN_TOOL");
+    assert.ok(!child.stdout.includes(cursor));
+    assert.ok(!child.stdout.includes(["fictional", "cursor"].join("-")));
     assert.ok(!child.stderr.includes(cursor));
     assert.ok(!child.stderr.includes(["fictional", "cursor"].join("-")));
     assert.ok(child.stderr.includes("Unknown tool"));
