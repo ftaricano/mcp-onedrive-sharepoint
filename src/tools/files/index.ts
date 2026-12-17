@@ -29,6 +29,16 @@ import {
   ensureParentDirectory,
   resolveLocalPath,
 } from "../../utils/local-path.js";
+import {
+  DEFAULT_RECURSIVE_MAX_DEPTH,
+  DEFAULT_RECURSIVE_MAX_ITEMS,
+  MAX_RECURSIVE_MAX_DEPTH,
+  MAX_RECURSIVE_MAX_ITEMS,
+  MIN_RECURSIVE_MAX_DEPTH,
+  MIN_RECURSIVE_MAX_ITEMS,
+  listFilesRecursively,
+  parseRecursiveListOptions,
+} from "./list-recursive.js";
 
 async function resolveFileDriveContext(
   args: any,
@@ -96,29 +106,65 @@ export const listFiles: Tool = {
         description:
           "Opaque pagination token from a previous response (Graph nextLink)",
       },
+      recursive: {
+        type: "boolean",
+        description:
+          "Recursively traverse subfolders up to maxDepth and maxItems (default: false)",
+        default: false,
+      },
+      maxDepth: {
+        type: "integer",
+        description: `Maximum folder recursion depth when recursive=true (integer ${MIN_RECURSIVE_MAX_DEPTH}..${MAX_RECURSIVE_MAX_DEPTH}, default: ${DEFAULT_RECURSIVE_MAX_DEPTH})`,
+        default: DEFAULT_RECURSIVE_MAX_DEPTH,
+        minimum: MIN_RECURSIVE_MAX_DEPTH,
+        maximum: MAX_RECURSIVE_MAX_DEPTH,
+      },
+      maxItems: {
+        type: "integer",
+        description: `Maximum total items to return when recursive=true (integer ${MIN_RECURSIVE_MAX_ITEMS}..${MAX_RECURSIVE_MAX_ITEMS}, default: ${DEFAULT_RECURSIVE_MAX_ITEMS})`,
+        default: DEFAULT_RECURSIVE_MAX_ITEMS,
+        minimum: MIN_RECURSIVE_MAX_ITEMS,
+        maximum: MAX_RECURSIVE_MAX_ITEMS,
+      },
     },
   },
 };
 
-export async function handleListFiles(args: any) {
+export async function handleListFiles(args: Record<string, unknown> = {}) {
   try {
+    const recursiveOpts = parseRecursiveListOptions(args);
     const client = getGraphClient();
-    const {
-      path = "",
-      filter,
-      orderBy = "name",
-      limit = 100,
-      pageToken,
-    } = args;
+    const path = typeof args.path === "string" ? args.path : "";
+    const filter = typeof args.filter === "string" ? args.filter : undefined;
+    const orderBy = typeof args.orderBy === "string" ? args.orderBy : "name";
+    const limit = typeof args.limit === "number" ? args.limit : 100;
+    const pageToken =
+      typeof args.pageToken === "string" ? args.pageToken : undefined;
+
     const { siteId, driveId, resolvedSite } = await resolveFileDriveContext(
       args,
       client,
     );
 
+    if (recursiveOpts.recursive) {
+      const payload = await listFilesRecursively(client, {
+        path,
+        siteId,
+        driveId,
+        resolvedSite,
+        filter,
+        orderBy,
+        limit,
+        maxDepth: recursiveOpts.maxDepth,
+        maxItems: recursiveOpts.maxItems,
+      });
+      return jsonTextResponse(payload);
+    }
+
     const endpoint =
       pageToken || buildDriveChildrenEndpoint({ siteId, driveId, path });
 
-    const params: any = {
+    const params: Record<string, string> = {
       $orderby: orderBy,
       $top: limit.toString(),
     };

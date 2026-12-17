@@ -158,6 +158,7 @@ ods schema list_files                     # print JSON schema for a tool
 ods auth                                  # exits: delegated token persistence is intentionally disabled
 ods <tool> --key=value [--key value]      # invoke a tool with CLI flags
 ods <tool> --json '{"k":"v"}'             # pass the full payload as JSON
+ods batch [--concurrency=1..5] [--fail-fast] [--file <path>]  # run NDJSON batch in one Node process
 ```
 
 During development, rebuild before `npm run cli -- <tool> ...`; the command uses
@@ -170,8 +171,22 @@ CLI directly with the credentials from the environment.
 ods health_check
 ods list_files --site=primary --path=/
 ods list_files --driveId=b!abc --path=/Shared%20Documents --limit=50
+ods list_files --driveId=b!abc --path=/Documents --recursive=true --maxDepth=3 --maxItems=200
 ods upload_file --localPath=./report.txt --remotePath=Documents/report.txt --driveId=acme-drive --retryPolicy=single-attempt
+printf '{"id":"1","tool":"list_files","args":{"driveId":"acme-drive","path":"/Documents"}}\n' | ods batch --concurrency=3
 ```
+
+### Batch mode (`ods batch`)
+
+`ods batch` reads NDJSON (one JSON object per line: `{"id"?: string, "tool": string, "args"?: object}`) from `stdin` (or `--file` / `--in`, constrained to `MCP_LOCAL_FILE_ROOT`) and runs all valid items in a single Node process with one in-memory MSAL auth initialization and shared Graph client.
+
+- Limits (fail-closed): max `100` items (`MAX_BATCH_ITEMS`), max `64 KiB` per line (`MAX_BATCH_LINE_BYTES`), max `1 MiB` total (`MAX_BATCH_BYTES`), `--concurrency` integer `1..5` (default `3`), nested `"batch"` refused, and every item validated against its tool `inputSchema` (with alias resolution) and active `MCP_TOOL_PROFILE`.
+- Output: one redacted NDJSON line per item on `stdout` (`{"index":i,"id":...,"tool":...,"ok":true,"result":...}` or `{"index":i,"id":...,"tool":...,"ok":false,"error":{...}}`). Use `--fail-fast` to stop starting new items after the first failure.
+- Exit code: `0` when all items succeed, or the semantic exit code (`1`–`5`) of the first failing item (or batch-level input/auth error).
+
+### Bounded recursive listing (`list_files`)
+
+`list_files` accepts optional `recursive` (boolean, default `false`), `maxDepth` (integer `1..10`, default `3`), and `maxItems` (integer `1..1000`, default `200`). When `recursive` is omitted or `false`, the response format is unchanged. When `recursive: true`, traversal uses breadth-first search with `itemId` cycle detection, stays pinned to the resolved drive/site, and returns `truncated: true` with `truncationReason` (`"maxItems"` or `"maxDepth"`) if a bound is reached.
 
 ### Upload retry policy
 
