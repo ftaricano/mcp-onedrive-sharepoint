@@ -198,7 +198,34 @@ A missing destination folder also returns an error without creating it or retryi
 - `true` / `false` / `null` and numeric strings are coerced automatically; anything else stays a string.
 - Bare flags (no value, or followed by another flag) become `true`.
 - `--json '<payload>'` takes a JSON object; individual `--key=value` flags layered on top override fields from the payload. Use this for tools with nested objects/arrays (e.g. advanced Excel tools).
-- Output is the raw tool payload (usually pretty-printed JSON). If the handler returns an error envelope, the process exits with code `2`.
+- Output on success (exit `0`) is the raw tool payload (usually pretty-printed JSON). On any error, `stdout` contains a single redacted JSON error envelope (`{"ok":false,"error":{...}}`) and `stderr` contains a single-line redacted summary (`Error [<code>]: <message>`).
+
+### Errors and exit codes
+
+When `ods` fails, it writes one JSON document to `stdout`:
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "The resource could not be found.",
+    "retryable": false,
+    "statusCode": 404,
+    "hint": "Verify the site, drive, item ID, or remote path exists and is spelled correctly.",
+    "tool": "get_file_metadata"
+  }
+}
+```
+
+| Exit code | Error `code` values | Meaning |
+|---|---|---|
+| `0` | — | Success (unchanged tool JSON on `stdout`) |
+| `1` | `INTERNAL_ERROR` | Unexpected internal error |
+| `2` | `INVALID_ARGS`, `UNKNOWN_TOOL`, `PATH_OUTSIDE_ROOT`, `TOOL_ERROR` | Missing/invalid arguments, unknown tool, local path outside `MCP_LOCAL_FILE_ROOT`, or non-retryable tool error |
+| `3` | `AUTH_ERROR`, `PERMISSION_DENIED` | Authentication failure (401, MSAL, missing credentials) or insufficient permissions (403) |
+| `4` | `NOT_FOUND` | Requested site, drive, folder, or item not found (404) |
+| `5` | `RATE_LIMITED`, `TRANSIENT_ERROR` | Rate limiting (429, includes `retryAfterSeconds` when available) or transient 5xx/network/timeout failure (`retryable: true`) |
 
 ## Configuration
 

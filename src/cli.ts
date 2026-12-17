@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { redactOutput, redactDiagnostic } from "./utils/redaction.js";
+import { redactOutput } from "./utils/redaction.js";
 
 /**
  * CLI adapter — exposes the same MCP tools as plain subcommands.
@@ -17,10 +17,18 @@ import { redactOutput, redactDiagnostic } from "./utils/redaction.js";
 
 import { bootstrap } from "./core/bootstrap.js";
 import { getToolRegistry } from "./tools/registry.js";
-import { createUserFriendlyError } from "./graph/error-handler.js";
 import { parseArgsDetailed, buildArgs, extractText } from "./cli/args.js";
 import { runAuthSetup } from "./cli/auth-command.js";
-import { formatValidationErrors, validateToolArgs } from "./cli/validate.js";
+import { validateToolArgs } from "./cli/validate.js";
+import {
+  CLI_EXIT_CODES,
+  type ClassifiedCliError,
+  classifyCliError,
+  classifyToolErrorResult,
+  createCliError,
+  formatCliStderrLine,
+  serializeCliErrorEnvelope,
+} from "./cli/errors.js";
 
 export interface CliDependencies {
   getToolRegistry: typeof getToolRegistry;
@@ -44,6 +52,15 @@ function printUsage(stderr: Pick<NodeJS.WriteStream, "write">): void {
   );
 }
 
+function emitCliError(
+  streams: Pick<CliDependencies, "stdout" | "stderr">,
+  classified: ClassifiedCliError,
+): number {
+  streams.stdout.write(serializeCliErrorEnvelope(classified.envelope) + "\n");
+  streams.stderr.write(formatCliStderrLine(classified.envelope));
+  return classified.exitCode;
+}
+
 export async function runCli(
   argv: string[],
   overrides?: Partial<CliDependencies>,
@@ -56,70 +73,111 @@ export async function runCli(
     stderr: process.stderr,
     ...overrides,
   };
+  const fail = (opts: Parameters<typeof createCliError>[0]) =>
+    emitCliError(deps, createCliError(opts));
+  let activeTool: string | undefined;
 
-  const [command, ...rest] = argv;
-  const registry = deps.getToolRegistry();
+  try {
+    const [command, ...rest] = argv;
+    const registry = deps.getToolRegistry();
 
-  if (
-    !command ||
-    command === "help" ||
-    command === "--help" ||
-    command === "-h"
-  ) {
-    printUsage(deps.stderr);
-    return command ? 0 : 1;
-  }
-
-  if (command === "list") {
-    for (const tool of registry.tools) {
-      deps.stdout.write(`${tool.name}\t${tool.description ?? ""}\n`);
+    if (!command) {
+      printUsage(deps.stderr);
+      return fail({
+        code: "INVALID_ARGS",
+        message: "Missing command. Specify a tool name or subcommand.",
+        hint: 'Run "ods help" or "ods list" to see available commands.',
+      });
     }
-    return 0;
-  }
 
-  if (command === "schema") {
-    const name = rest[0];
-    const tool = registry.tools.find((t) => t.name === name);
-    if (!tool) {
-      deps.stderr.write(`Unknown tool: ${redactDiagnostic(name)}\n`);
-      return 1;
+    if (command === "help" || command === "--help" || command === "-h") {
+      printUsage(deps.stderr);
+      return CLI_EXIT_CODES.SUCCESS;
     }
-    deps.stdout.write(JSON.stringify(tool.inputSchema, null, 2) + "\n");
-    return 0;
+
+    if (command === "list") {
+      for (const tool of registry.tools) {
+        deps.stdout.write(`${tool.name}\t${tool.description ?? ""}\n`);
+      }
+      return CLI_EXIT_CODES.SUCCESS;
+    }
+
+    if (command === "schema") {
+      const name = rest[0];
+      if (!name) {
+        return fail({
+          code: "INVALID_ARGS",
+          message: 'Missing tool name for "schema".',
+          hint: 'Run "ods list" to see available tools.',
+        });
+      }
+      const tool = registry.tools.find((t) => t.name === name);
+      if (!tool) {
+        return fail({
+          code: "UNKNOWN_TOOL",
+          message: `Unknown tool: ${name}`,
+          tool: name,
+        });
+      }
+      deps.stdout.write(JSON.stringify(tool.inputSchema, null, 2) + "\n");
+      return CLI_EXIT_CODES.SUCCESS;
+    }
+
+    if (command === "auth") {
+      await deps.runAuthSetup();
+      return CLI_EXIT_CODES.SUCCESS;
+    }
+
+    const tool = registry.tools.find((t) => t.name === command);
+    const handler = registry.handlers[command];
+    if (!tool || !handler) {
+      return fail({
+        code: "UNKNOWN_TOOL",
+        message: `Unknown tool: ${command}`,
+        tool: command,
+      });
+    }
+    activeTool = tool.name;
+
+    let rawFlagValues: Map<string, string>;
+    let rawArgs: Record<string, unknown>;
+    try {
+      const detailed = parseArgsDetailed(rest);
+      rawFlagValues = detailed.rawFlagValues;
+      rawFlagValues.delete("json");
+      rawArgs = buildArgs(detailed.parsed);
+    } catch (error) {
+      return fail({
+        code: "INVALID_ARGS",
+        message: error instanceof Error ? error.message : String(error),
+        hint: `Run "ods schema ${tool.name}" to inspect the accepted arguments.`,
+        tool: tool.name,
+      });
+    }
+
+    const validation = validateToolArgs(tool, rawArgs, { rawFlagValues });
+    if (!validation.valid) {
+      return fail({
+        code: "INVALID_ARGS",
+        message: `Invalid arguments for "${tool.name}": ${validation.errors.join("; ")}`,
+        hint: `Run "ods schema ${tool.name}" to inspect the accepted arguments.`,
+        tool: tool.name,
+      });
+    }
+
+    await deps.bootstrap();
+    const result = await handler(validation.args);
+
+    if ((result as { isError?: boolean } | undefined)?.isError) {
+      return emitCliError(deps, classifyToolErrorResult(tool.name, result));
+    }
+
+    const text = extractText(result);
+    deps.stdout.write(redactOutput(text) + "\n");
+    return CLI_EXIT_CODES.SUCCESS;
+  } catch (error) {
+    return emitCliError(deps, classifyCliError(error, activeTool));
   }
-
-  if (command === "auth") {
-    await deps.runAuthSetup();
-    return 0;
-  }
-
-  const tool = registry.tools.find((t) => t.name === command);
-  const handler = registry.handlers[command];
-  if (!tool || !handler) {
-    deps.stderr.write(
-      `Unknown tool: ${redactDiagnostic(command)}\nTry: ods list\n`,
-    );
-    return 1;
-  }
-
-  const { parsed, rawFlagValues } = parseArgsDetailed(rest);
-  rawFlagValues.delete("json");
-  const rawArgs = buildArgs(parsed);
-  const validation = validateToolArgs(tool, rawArgs, { rawFlagValues });
-  if (!validation.valid) {
-    deps.stderr.write(
-      formatValidationErrors(tool.name, validation.errors) + "\n",
-    );
-    return 2;
-  }
-
-  await deps.bootstrap();
-  const result = await handler(validation.args);
-
-  const text = extractText(result);
-  deps.stdout.write(redactOutput(text) + "\n");
-
-  return (result as { isError?: boolean } | undefined)?.isError ? 2 : 0;
 }
 
 export function isCliMainModule(
@@ -140,10 +198,13 @@ export function isCliMainModule(
 if (isCliMainModule(import.meta.url)) {
   runCli(process.argv.slice(2))
     .then((code) => {
-      if (code !== 0) process.exit(code);
+      if (code !== CLI_EXIT_CODES.SUCCESS) process.exit(code);
     })
     .catch((error) => {
-      process.stderr.write(`Error: ${createUserFriendlyError(error)}\n`);
-      process.exit(1);
+      const code = emitCliError(
+        { stdout: process.stdout, stderr: process.stderr },
+        classifyCliError(error),
+      );
+      process.exit(code);
     });
 }

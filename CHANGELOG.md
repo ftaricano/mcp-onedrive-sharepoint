@@ -56,6 +56,17 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- CLI (`ods`): standardize all failures (missing command, unknown tool, invalid
+  arguments, local path root escapes, auth/permission errors, not found, rate
+  limiting, transient upstream/network errors, handler `isError` envelopes, and
+  internal exceptions) to emit a single redacted JSON error envelope
+  (`{"ok":false,"error":{...}}`) on `stdout`, a single-line redacted diagnostic
+  (`Error [<code>]: <message>`) on `stderr`, and semantic exit codes (`0`
+  success, `1` internal, `2` input/tool/path, `3` auth/permission, `4` not
+  found, `5` rate-limited/transient). Calling `ods` with no arguments now prints
+  usage on `stderr`, emits `INVALID_ARGS` JSON on `stdout`, and exits with code
+  `2`.
+
 - CLI (`ods`): validate arguments against each tool's `inputSchema` (unknown
   flags with typo suggestions, missing required fields, basic types, and `enum`
   values) before authenticating, exiting with code `2` and redacted errors;
