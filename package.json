@@ -58,7 +58,7 @@
     "@azure/msal-node": "^7.2.3",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "axios": "^1.21.1",
-    "form-data": "^4.0.0",
+    "form-data": "^4.0.7",
     "mime-types": "^3.0.2"
   },
   "devDependencies": {
