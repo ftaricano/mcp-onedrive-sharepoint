@@ -178,6 +178,9 @@ export class GraphClient {
       // NaN/negative values (treated as no delay), and clamp to 300s.
       this.rateLimitDelay =
         parsePositiveInt(retryAfter, 0, MAX_RETRY_AFTER_SECONDS) * 1000;
+      if (this.rateLimitDelay > 0) {
+        this.lastRequestTime = Date.now();
+      }
     } else {
       this.rateLimitDelay = 0;
     }
