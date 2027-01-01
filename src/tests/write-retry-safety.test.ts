@@ -4,6 +4,9 @@ import { createServer as createHttpsServer, Agent } from "node:https";
 import { createServer as createHttpServer } from "node:http";
 import { connect, type ConnectionOptions } from "node:tls";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createRequire } from "node:module";
 import { Readable } from "node:stream";
 import type { AxiosInstance } from "axios";
@@ -42,48 +45,42 @@ type FaultMode =
   | "503"
   | "504";
 
-// Generate a single self-signed TLS cert in memory for loopback GraphClient
-// tests (no external network, no credentials, no temporary files on disk).
+// Generate a single self-signed TLS cert for loopback GraphClient tests
+// (no external network, no credentials; matches upload-single-attempt.test.ts
+// so OpenSSL works identically on macOS and Linux CI).
 const LOOPBACK_TLS = (() => {
-  const pem = execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      "/dev/stdout",
-      "-out",
-      "/dev/stdout",
-      "-days",
-      "1",
-      "-subj",
-      "/CN=graph.microsoft.com",
-      "-addext",
-      "subjectAltName=DNS:graph.microsoft.com",
-    ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-  );
-  const keyKind = ["PRIVATE", "KEY"].join(" ");
-  const keyStart = pem.indexOf(`-----BEGIN ${keyKind}-----`);
-  const keyEndToken = `-----END ${keyKind}-----`;
-  const keyEnd = pem.indexOf(keyEndToken);
-  const certStart = pem.indexOf("-----BEGIN CERTIFICATE-----");
-  const certEndToken = "-----END CERTIFICATE-----";
-  const certEnd = pem.indexOf(certEndToken);
-  assert.ok(
-    keyStart >= 0 && keyEnd > keyStart && certStart >= 0 && certEnd > certStart,
-    "Failed to generate in-memory loopback cert",
-  );
-  return {
-    key: Buffer.from(pem.slice(keyStart, keyEnd + keyEndToken.length), "utf8"),
-    cert: Buffer.from(
-      pem.slice(certStart, certEnd + certEndToken.length),
-      "utf8",
-    ),
-  };
+  const dir = mkdtempSync(join(tmpdir(), "acme-write-retry-"));
+  const keyPath = join(dir, "fixture.key");
+  const certPath = join(dir, "fixture.crt");
+  try {
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        keyPath,
+        "-out",
+        certPath,
+        "-days",
+        "1",
+        "-subj",
+        "/CN=graph.microsoft.com",
+        "-addext",
+        "subjectAltName=DNS:graph.microsoft.com",
+      ],
+      { stdio: "ignore" },
+    );
+    return {
+      key: readFileSync(keyPath),
+      cert: readFileSync(certPath),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 })();
 
 interface FixtureOptions {
