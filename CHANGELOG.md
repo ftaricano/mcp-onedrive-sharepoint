@@ -6,6 +6,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Stop automatic retries on mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`, non-read-only `$batch`, and chunked uploads) after timeouts, dropped connections, network errors without an HTTP response, or `5xx` responses; keep retries on `HTTP 429` honoring `Retry-After` (clamped to `MAX_RETRY_AFTER_SECONDS`) and explicit read-only `POST` opt-in (`idempotent: true`). Mark uncertain write failures with a verification warning and classify them as non-retryable `INTERNAL_ERROR` (exit `1`) instead of `TRANSIENT_ERROR` in the CLI.
+
 - Remove URL userinfo from all output and reject credential-bearing URLs inside pagination cursors; preserve the endpoint-specific `search` option when paginating site discovery.
 
 - Preserve SharePoint identifiers by recognizing JOSE JWT headers; validate embedded cursor credentials and omit continuation URLs from diagnostics while preserving MCP/CLI pagination.
