@@ -256,8 +256,20 @@ for (const policy of ["unknown", "", null, false, true, 0, 1, {}, []]) {
 }
 
 for (const retryPolicy of [undefined, "default"] as const) {
-  test(`default compatibility: ${retryPolicy} retains retry after uncertain write`, async (t) => {
+  test(`default policy (${retryPolicy}): does not retry after uncertain write (lost-response)`, async (t) => {
     const f = await fixture(t, "lost-response");
+    await assert.rejects(
+      f.client.uploadFile(endpoint, f.file, undefined, { retryPolicy, retries: 2 } as UploadOptions),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /Write outcome is uncertain/i);
+        return true;
+      },
+    );
+    assert.equal(f.applied, 1);
+  });
+  test(`default policy (${retryPolicy}): retries HTTP 429 before execution`, async (t) => {
+    const f = await fixture(t, 429);
     const result = await f.client.uploadFile(endpoint, f.file, undefined, { retryPolicy, retries: 2 } as UploadOptions);
     assert.equal(result.success, true);
     assert.equal(f.applied, 2);

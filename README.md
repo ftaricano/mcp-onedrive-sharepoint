@@ -196,21 +196,26 @@ printf '{"id":"1","tool":"list_files","args":{"driveId":"acme-drive","path":"/Do
 ### Upload retry policy
 
 `upload_file` accepts `retryPolicy` through both CLI flags/JSON and MCP arguments:
-`default` (also when omitted) retains the existing retries, redirects, folder
-preparation and large-file upload sessions.
+`default` (also when omitted) retains redirects, folder preparation, large-file
+upload sessions, and automatic retries on `HTTP 429` (honoring `Retry-After`).
+For mutating requests (including uploads), timeouts, dropped connections, network
+errors without an HTTP response, `HTTP 408`, `5xx` responses (other than `507`),
+and Graph server errors without an HTTP status fail on the first attempt without
+automatic retry, because the write outcome on the server is uncertain.
 
 `single-attempt` supports only simple uploads smaller than 4 MiB (4,194,304 bytes).
 The destination folder must already exist: paths are sanitized as usual, but this
 mode never creates folders or upload sessions. It sends at most one upload PUT,
-with redirects disabled, and returns any HTTP/network error without replay or
-fallback. Invalid policies (including non-string values) and files at or above
-the limit are rejected before any Graph write. Programmatic callers can pass the
-same policy in `UploadOptions`.
+with redirects disabled, and returns any HTTP/network error (including `HTTP 429`)
+without replay or fallback. Invalid policies (including non-string values) and
+files at or above the limit are rejected before any Graph write. Programmatic
+callers can pass the same policy in `UploadOptions`.
 
-An error, timeout, reset or lost response can still mean the write took effect.
-This policy does not provide rollback, CAS or exactly-once delivery. Stop and
-reconcile uncertainty externally; do not automatically query and retry the upload.
-A missing destination folder also returns an error without creating it or retrying.
+An error, timeout, reset, `HTTP 408`, `5xx` or lost response on a write can still
+mean the write took effect. Neither policy provides rollback, CAS or exactly-once
+delivery: uncertain write failures return `INTERNAL_ERROR` (exit `1`, `retryable: false`)
+so callers stop and verify remote state externally before retrying.
+A missing destination folder in `single-attempt` also returns an error without creating it or retrying.
 
 ### Rules for flags
 
@@ -241,11 +246,13 @@ When `ods` fails, it writes one JSON document to `stdout`:
 | Exit code | Error `code` values | Meaning |
 |---|---|---|
 | `0` | — | Success (unchanged tool JSON on `stdout`) |
-| `1` | `INTERNAL_ERROR` | Unexpected internal error |
+| `1` | `INTERNAL_ERROR` | Unexpected internal error, or mutating operation with uncertain server outcome (timeout, dropped connection, network error without HTTP response, HTTP 408, 5xx other than 507, or Graph server error without HTTP status; `retryable: false` — verify remote state before retrying) |
 | `2` | `INVALID_ARGS`, `UNKNOWN_TOOL`, `PATH_OUTSIDE_ROOT`, `TOOL_ERROR` | Missing/invalid arguments, unknown tool, local path outside `MCP_LOCAL_FILE_ROOT`, or non-retryable tool error |
 | `3` | `AUTH_ERROR`, `PERMISSION_DENIED` | Authentication failure (401, MSAL, missing credentials) or insufficient permissions (403) |
 | `4` | `NOT_FOUND` | Requested site, drive, folder, or item not found (404) |
-| `5` | `RATE_LIMITED`, `TRANSIENT_ERROR` | Rate limiting (429, includes `retryAfterSeconds` when available) or transient 5xx/network/timeout failure (`retryable: true`) |
+| `5` | `RATE_LIMITED`, `TRANSIENT_ERROR` | Rate limiting (429, includes `retryAfterSeconds` when available) or transient 5xx/network/timeout failure on read operations (`retryable: true`; mutating operations with uncertain outcomes exit with `1` / `INTERNAL_ERROR` instead) |
+
+Note: `sync_folder` and `batch_file_operations` (except when `batch_file_operations` runs sequentially with `stopOnError: true`) record uncertain write failures per item, with the verification warning in each item's error text, and the CLI exits with `0`.
 
 ## Configuration
 

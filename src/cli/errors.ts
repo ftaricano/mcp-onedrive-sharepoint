@@ -1,5 +1,6 @@
 import {
   GraphApiError,
+  UNCERTAIN_WRITE_ACTION,
   isAuthenticationError,
   isNotFoundError,
   isPermissionError,
@@ -68,6 +69,8 @@ const RETRY_AFTER_TEXT_RE = /retry[- ]after[:=\s]+(\d+)/i;
 const GENERIC_GRAPH_HINT = "Review the error details and contact support if the issue persists";
 const MSAL_ERR_NAME_RE =
   /^(?:AuthError|ClientAuthError|ClientConfigurationError|InteractionRequiredAuthError)$/i;
+const UNCERTAIN_WRITE_MSG_RE =
+  /write outcome is uncertain|may have (?:already )?been applied on the server/i;
 
 const DEFAULT_HINTS: Partial<Record<CliErrorCode, string>> = {
   PATH_OUTSIDE_ROOT: "Set MCP_LOCAL_FILE_ROOT to an allowed base directory or move the file inside the current allowed root.",
@@ -88,6 +91,7 @@ interface ExtractedSignals {
   hint?: string;
   isMsalError?: boolean;
   isGraphError?: boolean;
+  uncertainWriteOutcome?: boolean;
 }
 
 const firstStr = (...vals: unknown[]): string | undefined =>
@@ -216,6 +220,10 @@ function classifyFromSignals(
   let code: CliErrorCode;
   if (PATH_OUTSIDE_ROOT_RE.test(message)) {
     code = "PATH_OUTSIDE_ROOT";
+  } else if (signals.uncertainWriteOutcome) {
+    // Never classify an uncertain write as TRANSIENT_ERROR (exit 5), which
+    // invites blind automatic retries and risks duplicate server-side writes.
+    code = "INTERNAL_ERROR";
   } else if (statusCode === 429) {
     code = "RATE_LIMITED";
   } else if (statusCode === 401) {
@@ -269,9 +277,15 @@ function classifyFromSignals(
   return createCliError({
     code,
     message,
+    retryable: signals.uncertainWriteOutcome ? false : undefined,
     statusCode: code === "PATH_OUTSIDE_ROOT" ? undefined : code === "RATE_LIMITED" ? (statusCode ?? 429) : statusCode,
     retryAfterSeconds: code === "RATE_LIMITED" || code === "TRANSIENT_ERROR" ? retryAfterSeconds : undefined,
-    hint: code === "PATH_OUTSIDE_ROOT" ? DEFAULT_HINTS.PATH_OUTSIDE_ROOT : (signals.hint ?? DEFAULT_HINTS[code]),
+    hint:
+      code === "PATH_OUTSIDE_ROOT"
+        ? DEFAULT_HINTS.PATH_OUTSIDE_ROOT
+        : signals.uncertainWriteOutcome
+          ? (signals.hint ?? UNCERTAIN_WRITE_ACTION)
+          : (signals.hint ?? DEFAULT_HINTS[code]),
     tool,
   });
 }
@@ -286,6 +300,7 @@ function extractSignalsFromUnknown(error: unknown): ExtractedSignals {
       retryAfterSeconds: extractRetryAfter(error, error.message),
       hint: normalizeHint(error.suggestedAction),
       isGraphError: true,
+      uncertainWriteOutcome: error.uncertainWriteOutcome,
     };
   }
   const obj = asObj(error);
@@ -303,10 +318,16 @@ function extractSignalsFromUnknown(error: unknown): ExtractedSignals {
       hint: normalizeHint(obj.suggestedAction),
       isMsalError: MSAL_ERR_NAME_RE.test(errName) || (errName === "ServerError" && typeof obj.errorCode === "string"),
       isGraphError: Boolean(nested || resp),
+      uncertainWriteOutcome:
+        obj.uncertainWriteOutcome === true || UNCERTAIN_WRITE_MSG_RE.test(message),
     };
   }
   const message = typeof error === "string" ? error : String(error ?? "Unknown error");
-  return { message, retryAfterSeconds: extractRetryAfter(undefined, message) };
+  return {
+    message,
+    retryAfterSeconds: extractRetryAfter(undefined, message),
+    uncertainWriteOutcome: UNCERTAIN_WRITE_MSG_RE.test(message),
+  };
 }
 
 export const classifyCliError = (error: unknown, tool?: string): ClassifiedCliError =>
@@ -332,6 +353,8 @@ function parseToolErrorPayload(result: unknown): ExtractedSignals | null {
           retryAfterSeconds: extractRetryAfter(errObj, message) ?? extractRetryAfter(parsed, message),
           hint: normalizeHint(errObj.suggestedAction) ?? normalizeHint(errObj.hint),
           isGraphError: true,
+          uncertainWriteOutcome:
+            errObj.uncertainWriteOutcome === true || UNCERTAIN_WRITE_MSG_RE.test(message),
         };
       }
       const base = firstStr(parsed.error, parsed.message);
@@ -357,10 +380,24 @@ export function classifyToolErrorResult(toolName: string, result: unknown): Clas
   const structured = parseToolErrorPayload(result);
   if (structured) {
     const synthetic = structured.code || structured.statusCode
-      ? new GraphApiError({ error: { code: structured.code ?? "UnknownError", message: structured.message } }, undefined, structured.statusCode)
+      ? new GraphApiError(
+          { error: { code: structured.code ?? "UnknownError", message: structured.message } },
+          undefined,
+          structured.statusCode,
+          { uncertainWriteOutcome: structured.uncertainWriteOutcome },
+        )
       : undefined;
     return classifyFromSignals(structured, synthetic, "TOOL_ERROR", toolName);
   }
   const rawText = extractText(result).trim() || `Tool "${toolName}" failed`;
-  return classifyFromSignals({ message: rawText, retryAfterSeconds: extractRetryAfter(undefined, rawText) }, undefined, "TOOL_ERROR", toolName);
+  return classifyFromSignals(
+    {
+      message: rawText,
+      retryAfterSeconds: extractRetryAfter(undefined, rawText),
+      uncertainWriteOutcome: UNCERTAIN_WRITE_MSG_RE.test(rawText),
+    },
+    undefined,
+    "TOOL_ERROR",
+    toolName,
+  );
 }
