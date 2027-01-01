@@ -4,7 +4,12 @@
  */
 import axios, { AxiosInstance, AxiosResponse, AxiosError } from "axios";
 import { basename } from "node:path";
-import { GraphApiError, RetryHelper } from "./error-handler.js";
+import {
+  GraphApiError,
+  RetryHelper,
+  isUncertainServerOutcome,
+  type RetryMode,
+} from "./error-handler.js";
 import { assertGraphRequestUrl } from "./url-guard.js";
 import { GRAPH_BASE_URL, buildUrl } from "../config/endpoints.js";
 import {
@@ -30,6 +35,12 @@ export interface RequestOptions {
   retries?: number;
   headers?: Record<string, string>;
   validateStatus?: (status: number) => boolean;
+  /**
+   * Explicit opt-in for read-only POST endpoints (such as `/search/query` or
+   * read-only `$batch`). Mutating requests default to `false` so uncertain
+   * write outcomes are never retried automatically.
+   */
+  idempotent?: boolean;
 }
 
 export const SINGLE_ATTEMPT_MAX_BYTES = 4 * 1024 * 1024;
@@ -73,7 +84,7 @@ export class GraphClient {
   private axios: AxiosInstance;
   private sessionCache: Map<string, WorkbookSession> = new Map();
   private rateLimitDelay = 0;
-  private lastRequestTime = 0;
+  private rateLimitRecordedAt = 0;
 
   constructor() {
     this.axios = axios.create({
@@ -119,12 +130,28 @@ export class GraphClient {
         return response;
       },
       (error: AxiosError) => {
+        if (error.response?.status === 429) {
+          this.updateRateLimitInfo(error.response);
+        }
         const context = `${error.config?.method?.toUpperCase()} ${error.config?.url}`;
         const statusCode = error.response?.status;
         const responseData = error.response?.data;
+        const retryAfterRaw = error.response?.headers?.["retry-after"];
+        const retryAfterValue = Array.isArray(retryAfterRaw)
+          ? retryAfterRaw[0]
+          : retryAfterRaw;
+        const parsedRetryAfter =
+          typeof retryAfterValue === "string" ||
+          typeof retryAfterValue === "number"
+            ? parsePositiveInt(retryAfterValue, 0, MAX_RETRY_AFTER_SECONDS)
+            : 0;
+        const retryAfterSeconds =
+          parsedRetryAfter > 0 ? parsedRetryAfter : undefined;
 
         return Promise.reject(
-          new GraphApiError(responseData || error, context, statusCode),
+          new GraphApiError(responseData || error, context, statusCode, {
+            retryAfterSeconds,
+          }),
         );
       },
     );
@@ -132,14 +159,13 @@ export class GraphClient {
 
   private async handleRateLimit(): Promise<void> {
     if (this.rateLimitDelay > 0) {
-      const elapsed = Date.now() - this.lastRequestTime;
+      const elapsed = Date.now() - this.rateLimitRecordedAt;
       if (elapsed < this.rateLimitDelay) {
         await new Promise((resolve) =>
           setTimeout(resolve, this.rateLimitDelay - elapsed),
         );
       }
     }
-    this.lastRequestTime = Date.now();
   }
 
   private updateRateLimitInfo(response: AxiosResponse): void {
@@ -151,6 +177,9 @@ export class GraphClient {
       // NaN/negative values (treated as no delay), and clamp to 300s.
       this.rateLimitDelay =
         parsePositiveInt(retryAfter, 0, MAX_RETRY_AFTER_SECONDS) * 1000;
+      if (this.rateLimitDelay > 0) {
+        this.rateLimitRecordedAt = Date.now();
+      }
     } else {
       this.rateLimitDelay = 0;
     }
@@ -186,7 +215,9 @@ export class GraphClient {
         const response = await this.axios.get<T>(url, {
           timeout: options.timeout,
           headers: options.headers,
-          validateStatus: options.validateStatus,
+          ...(options.validateStatus
+            ? { validateStatus: options.validateStatus }
+            : {}),
         });
         const responseData = assertGraphPayloadHasNoError(
           response.data,
@@ -210,19 +241,23 @@ export class GraphClient {
     data?: unknown,
     options: RequestOptions = {},
   ): Promise<McpResponse<T>> {
+    const retryMode: RetryMode = options.idempotent === true ? "read" : "write";
     return this.executeWithRetry(
       async () => {
         const url = buildUrl(endpoint, {}, false);
         const response = await this.axios.post<T>(url, data, {
           timeout: options.timeout,
           headers: options.headers,
-          validateStatus: options.validateStatus,
+          ...(options.validateStatus
+            ? { validateStatus: options.validateStatus }
+            : {}),
         });
 
         return this.wrapResponse(response.data, "onedrive");
       },
       `POST ${endpoint}`,
       options.retries,
+      retryMode,
     );
   }
 
@@ -237,13 +272,16 @@ export class GraphClient {
         const response = await this.axios.put<T>(url, data, {
           timeout: options.timeout,
           headers: options.headers,
-          validateStatus: options.validateStatus,
+          ...(options.validateStatus
+            ? { validateStatus: options.validateStatus }
+            : {}),
         });
 
         return this.wrapResponse(response.data, "onedrive");
       },
       `PUT ${endpoint}`,
       options.retries,
+      "write",
     );
   }
 
@@ -258,13 +296,16 @@ export class GraphClient {
         const response = await this.axios.patch<T>(url, data, {
           timeout: options.timeout,
           headers: options.headers,
-          validateStatus: options.validateStatus,
+          ...(options.validateStatus
+            ? { validateStatus: options.validateStatus }
+            : {}),
         });
 
         return this.wrapResponse(response.data, "onedrive");
       },
       `PATCH ${endpoint}`,
       options.retries,
+      "write",
     );
   }
 
@@ -278,13 +319,16 @@ export class GraphClient {
         const response = await this.axios.delete<T>(url, {
           timeout: options.timeout,
           headers: options.headers,
-          validateStatus: options.validateStatus,
+          ...(options.validateStatus
+            ? { validateStatus: options.validateStatus }
+            : {}),
         });
 
         return this.wrapResponse(response.data, "onedrive");
       },
       `DELETE ${endpoint}`,
       options.retries,
+      "write",
     );
   }
 
@@ -362,11 +406,32 @@ export class GraphClient {
         return this.uploadLargeFile(endpoint, filePath, fileName, options);
       }
     };
-    // A failed write may already have taken effect. Return control without
-    // RetryHelper or follow-redirects replaying the body.
-    return singleAttempt
-      ? upload()
-      : this.executeWithRetry(upload, `UPLOAD ${endpoint}`, options.retries);
+    // A failed write may already have taken effect. single-attempt disables
+    // retries (including 429) and redirects completely; default mode still
+    // refuses to retry uncertain write outcomes and only retries HTTP 429.
+    if (singleAttempt) {
+      try {
+        return await upload();
+      } catch (error) {
+        const graphError =
+          error instanceof GraphApiError
+            ? error
+            : new GraphApiError(error, `UPLOAD ${endpoint}`);
+        if (isUncertainServerOutcome(graphError)) {
+          throw GraphApiError.withUncertainWriteOutcome(
+            graphError,
+            `UPLOAD ${endpoint}`,
+          );
+        }
+        throw error;
+      }
+    }
+    return this.executeWithRetry(
+      upload,
+      `UPLOAD ${endpoint}`,
+      options.retries,
+      "write",
+    );
   }
 
   private async uploadLargeFile(
@@ -460,9 +525,9 @@ export class GraphClient {
             const start = uploadedBytes;
             const end = uploadedBytes + chunk.length - 1;
 
-            // Route the chunk PUT through executeWithRetry so 429 / transient
-            // failures honour the same retry + retry-after policy used by the
-            // rest of the client (bare axios.put previously ignored throttling).
+            // Route the chunk PUT through executeWithRetry in write mode so
+            // HTTP 429 honours Retry-After while uncertain write errors fail
+            // closed without replaying the chunk.
             const chunkResponse = await this.executeWithRetry(
               () =>
                 axios.put(uploadUrl, chunk, {
@@ -474,6 +539,7 @@ export class GraphClient {
                 }),
               `UPLOAD CHUNK ${start}-${end}`,
               options.retries,
+              "write",
             );
 
             uploadedBytes += chunk.length;
@@ -490,7 +556,11 @@ export class GraphClient {
 
           resolve(this.wrapResponse(result as DriveItem, "onedrive"));
         } catch (error) {
-          reject(new GraphApiError(error, "Large file upload"));
+          reject(
+            error instanceof GraphApiError
+              ? error
+              : new GraphApiError(error, "Large file upload"),
+          );
         }
       });
 
@@ -561,9 +631,12 @@ export class GraphClient {
       })),
     };
 
+    const isReadOnlyBatch =
+      requests.length > 0 && requests.every((req) => req.method === "GET");
     const response = await this.post<{ responses?: BatchResponse[] }>(
       "/$batch",
       batchData,
+      { idempotent: isReadOnlyBatch },
     );
 
     if (response.success && response.data?.responses) {
@@ -646,8 +719,9 @@ export class GraphClient {
     operation: () => Promise<T>,
     context: string,
     maxRetries = 3,
+    mode: RetryMode = "read",
   ): Promise<T> {
-    return RetryHelper.withRetry(operation, context, maxRetries);
+    return RetryHelper.withRetry(operation, context, maxRetries, 1000, mode);
   }
 
   private wrapResponse<T>(

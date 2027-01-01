@@ -13,6 +13,7 @@ export interface ToolErrorPayload {
     category: string;
     message: string;
     retryable: boolean;
+    uncertainWriteOutcome?: boolean;
     severity: string;
     statusCode?: number;
     context?: string;
@@ -129,6 +130,9 @@ export function toolErrorResponse(
       category: graphError.category,
       message: graphError.message,
       retryable: graphError.isRetryable,
+      ...(graphError.uncertainWriteOutcome
+        ? { uncertainWriteOutcome: true }
+        : {}),
       severity: graphError.severity,
       statusCode: graphError.statusCode,
       context: graphError.context ?? context,

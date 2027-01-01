@@ -555,6 +555,7 @@ export async function handleGlobalSearch(args: UtilityToolArgs) {
       const searchResponse = await client.post<SearchApiResponse>(
         "/search/query",
         searchRequest,
+        { idempotent: true },
       );
 
       if (searchResponse.success && searchResponse.data) {
