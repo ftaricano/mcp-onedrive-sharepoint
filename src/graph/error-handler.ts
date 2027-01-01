@@ -514,13 +514,14 @@ const NETWORK_ERRORS = [
 
 export function isUncertainServerOutcome(error: GraphApiError): boolean {
   if (error.uncertainWriteOutcome) return true;
-  // HTTP 5xx (except 507 InsufficientStorage) does not prove the server rejected
-  // a mutating request before execution (e.g., 500/502/503/504).
+  // HTTP 408 (Request Timeout) and HTTP 5xx (except 507 InsufficientStorage)
+  // do not guarantee a mutating request was rejected before server execution.
   if (
-    error.statusCode !== undefined &&
-    error.statusCode >= 500 &&
-    error.statusCode <= 599 &&
-    error.statusCode !== 507
+    error.statusCode === 408 ||
+    (error.statusCode !== undefined &&
+      error.statusCode >= 500 &&
+      error.statusCode <= 599 &&
+      error.statusCode !== 507)
   ) {
     return true;
   }
@@ -529,9 +530,17 @@ export function isUncertainServerOutcome(error: GraphApiError): boolean {
   if (error.code === "ERR_BAD_RESPONSE") {
     return true;
   }
-  // Any network/timeout failure or Axios transport error with no HTTP response.
+  // Any network/timeout failure, Graph server error without HTTP status (e.g.
+  // top-level error payload inside 2xx), or Axios transport error with no HTTP response.
   if (error.statusCode === undefined) {
-    if (error.category === "Network") return true;
+    const normalizedCode = error.code.toLowerCase();
+    if (error.category === "Network" || error.category === "Server") return true;
+    if (
+      normalizedCode === "temporarilyunavailable" ||
+      SERVER_ERRORS.some((c) => c.toLowerCase() === normalizedCode)
+    ) {
+      return true;
+    }
     if (UNCERTAIN_NETWORK_CODE_RE.test(error.code)) return true;
     if (UNCERTAIN_NETWORK_MSG_RE.test(error.message)) return true;
     const orig = error.originalError as

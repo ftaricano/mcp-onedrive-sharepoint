@@ -38,6 +38,10 @@ type FaultMode =
   | "timeout-before-headers"
   | "timeout-mid-body"
   | "dropped-conn"
+  | "408-empty"
+  | "408-timed-out"
+  | "200-graph-server-error"
+  | "200-graph-service-unavailable"
   | "429-always"
   | "429-once"
   | "500"
@@ -117,6 +121,47 @@ async function createLoopbackFixture(
         }
         if (mode === "dropped-conn") {
           req.socket.destroy();
+          return;
+        }
+        if (mode === "408-empty") {
+          res.writeHead(408);
+          res.end();
+          return;
+        }
+        if (mode === "408-timed-out") {
+          res.writeHead(408, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: {
+                code: "RequestTimeout",
+                message: "Request timed out while waiting for upstream",
+              },
+            }),
+          );
+          return;
+        }
+        if (mode === "200-graph-server-error") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: {
+                code: "InternalServerError",
+                message: "Graph backend error inside 200 envelope",
+              },
+            }),
+          );
+          return;
+        }
+        if (mode === "200-graph-service-unavailable") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: {
+                code: "ServiceUnavailable",
+                message: "Graph service temporarily unavailable",
+              },
+            }),
+          );
           return;
         }
         if (mode === "429-always" || (mode === "429-once" && attempt === 1)) {
@@ -300,6 +345,10 @@ for (const fault of [
   "timeout-before-headers",
   "timeout-mid-body",
   "dropped-conn",
+  "408-empty",
+  "408-timed-out",
+  "200-graph-server-error",
+  "200-graph-service-unavailable",
   "500",
   "502",
   "503",
@@ -381,6 +430,73 @@ test("POST on HTTP 429 honors Retry-After header before retrying", async (t) => 
   assert.ok(
     elapsedMs >= 900,
     `Expected Retry-After: 1 delay >= 900ms, got ${elapsedMs}ms`,
+  );
+});
+
+test("GET preserves existing behavior on HTTP 408 and 200 Graph server errors", async (t) => {
+  const f408 = await createLoopbackFixture(t, "408-timed-out");
+  await assert.rejects(invokeMethod(f408.client, "GET"), (error: unknown) => {
+    assert.ok(error instanceof GraphApiError);
+    assert.equal(error.statusCode, 408);
+    assert.equal(error.uncertainWriteOutcome, false);
+    const cli = classifyCliError(error, "get_file_metadata");
+    assert.equal(cli.envelope.error.code, "TRANSIENT_ERROR");
+    assert.equal(cli.exitCode, CLI_EXIT_CODES.TRANSIENT_ERROR);
+    return true;
+  });
+  assert.equal(f408.requests, 1);
+
+  for (const mode of [
+    "200-graph-server-error",
+    "200-graph-service-unavailable",
+  ] as const) {
+    const fRead = await createLoopbackFixture(t, mode);
+    await assert.rejects(
+      invokeMethod(fRead.client, "GET"),
+      (error: unknown) => {
+        assert.ok(error instanceof GraphApiError);
+        assert.equal(error.statusCode, undefined);
+        assert.equal(error.uncertainWriteOutcome, false);
+        assert.equal(error.isRetryable, true);
+        return true;
+      },
+    );
+    assert.equal(fRead.requests, 3);
+  }
+});
+
+test("HTTP 429 updates client rate-limit delay so subsequent requests on the same GraphClient wait for Retry-After", async (t) => {
+  const f = await createLoopbackFixture(t, "429-once", {
+    retryAfterHeader: "1",
+  });
+
+  // First request fails after a single attempt (retries: 1) with HTTP 429 + Retry-After: 1.
+  await assert.rejects(
+    f.client.post(
+      "/drives/acme-drive/items/acme-item/children",
+      { name: "fictional-folder", folder: {} },
+      { retries: 1, timeout: 500 },
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof GraphApiError);
+      assert.equal(error.statusCode, 429);
+      return true;
+    },
+  );
+  assert.equal(f.requests, 1);
+
+  // A different request on the same GraphClient must still honor the shared rateLimitDelay.
+  const followUp = await f.client.get(
+    "/drives/acme-drive/items/acme-item",
+    undefined,
+    { retries: 1, timeout: 500 },
+  );
+  assert.equal(followUp.success, true);
+  assert.equal(f.requests, 2);
+  const elapsedMs = f.requestTimes[1] - f.requestTimes[0];
+  assert.ok(
+    elapsedMs >= 900,
+    `Expected shared client Retry-After delay >= 900ms, got ${elapsedMs}ms`,
   );
 });
 

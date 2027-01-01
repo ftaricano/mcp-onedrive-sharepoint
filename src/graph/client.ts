@@ -130,6 +130,9 @@ export class GraphClient {
         return response;
       },
       (error: AxiosError) => {
+        if (error.response?.status === 429) {
+          this.updateRateLimitInfo(error.response);
+        }
         const context = `${error.config?.method?.toUpperCase()} ${error.config?.url}`;
         const statusCode = error.response?.status;
         const responseData = error.response?.data;
