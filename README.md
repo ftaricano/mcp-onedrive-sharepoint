@@ -252,6 +252,8 @@ When `ods` fails, it writes one JSON document to `stdout`:
 | `4` | `NOT_FOUND` | Requested site, drive, folder, or item not found (404) |
 | `5` | `RATE_LIMITED`, `TRANSIENT_ERROR` | Rate limiting (429, includes `retryAfterSeconds` when available) or transient 5xx/network/timeout failure on read operations (`retryable: true`; mutating operations with uncertain outcomes exit with `1` / `INTERNAL_ERROR` instead) |
 
+Note: `sync_folder` and `batch_file_operations` (except when `batch_file_operations` runs sequentially with `stopOnError: true`) record uncertain write failures per item, with the verification warning in each item's error text, and the CLI exits with `0`.
+
 ## Configuration
 
 The server reads the following environment variables:

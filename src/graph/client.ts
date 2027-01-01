@@ -84,7 +84,7 @@ export class GraphClient {
   private axios: AxiosInstance;
   private sessionCache: Map<string, WorkbookSession> = new Map();
   private rateLimitDelay = 0;
-  private lastRequestTime = 0;
+  private rateLimitRecordedAt = 0;
 
   constructor() {
     this.axios = axios.create({
@@ -159,14 +159,13 @@ export class GraphClient {
 
   private async handleRateLimit(): Promise<void> {
     if (this.rateLimitDelay > 0) {
-      const elapsed = Date.now() - this.lastRequestTime;
+      const elapsed = Date.now() - this.rateLimitRecordedAt;
       if (elapsed < this.rateLimitDelay) {
         await new Promise((resolve) =>
           setTimeout(resolve, this.rateLimitDelay - elapsed),
         );
       }
     }
-    this.lastRequestTime = Date.now();
   }
 
   private updateRateLimitInfo(response: AxiosResponse): void {
@@ -179,7 +178,7 @@ export class GraphClient {
       this.rateLimitDelay =
         parsePositiveInt(retryAfter, 0, MAX_RETRY_AFTER_SECONDS) * 1000;
       if (this.rateLimitDelay > 0) {
-        this.lastRequestTime = Date.now();
+        this.rateLimitRecordedAt = Date.now();
       }
     } else {
       this.rateLimitDelay = 0;

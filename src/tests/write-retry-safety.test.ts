@@ -44,6 +44,8 @@ type FaultMode =
   | "200-graph-service-unavailable"
   | "429-always"
   | "429-once"
+  | "429-then-404-then-200"
+  | "429-concurrent-404"
   | "500"
   | "502"
   | "503"
@@ -182,6 +184,65 @@ async function createLoopbackFixture(
         if (mode === "429-once" && attempt > 1) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ id: "acme-created", ok: true }));
+          return;
+        }
+        if (mode === "429-then-404-then-200") {
+          if (attempt === 1) {
+            const headers: Record<string, string> = {
+              "Content-Type": "application/json",
+            };
+            if (options.retryAfterHeader !== undefined) {
+              headers["Retry-After"] = options.retryAfterHeader;
+            }
+            res.writeHead(429, headers);
+            res.end(
+              JSON.stringify({
+                error: { code: "TooManyRequests", message: "Rate limited" },
+              }),
+            );
+            return;
+          }
+          if (attempt === 2) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: { code: "ItemNotFound", message: "Folder not found" },
+              }),
+            );
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: "acme-after-404", ok: true }));
+          return;
+        }
+        if (mode === "429-concurrent-404") {
+          const isConcurrentProbe = (req.url || "").includes("concurrent-404");
+          if (isConcurrentProbe) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: { code: "ItemNotFound", message: "Missing item" },
+              }),
+            );
+            return;
+          }
+          if (attempt === 1) {
+            const headers: Record<string, string> = {
+              "Content-Type": "application/json",
+            };
+            if (options.retryAfterHeader !== undefined) {
+              headers["Retry-After"] = options.retryAfterHeader;
+            }
+            res.writeHead(429, headers);
+            res.end(
+              JSON.stringify({
+                error: { code: "TooManyRequests", message: "Rate limited" },
+              }),
+            );
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: "acme-retried", ok: true }));
           return;
         }
         const status = Number.parseInt(mode, 10);
@@ -497,6 +558,120 @@ test("HTTP 429 updates client rate-limit delay so subsequent requests on the sam
   assert.ok(
     elapsedMs >= 900,
     `Expected shared client Retry-After delay >= 900ms, got ${elapsedMs}ms`,
+  );
+});
+
+test("HTTP 429 followed by 404 does not repeat Retry-After wait on a third request", async (t) => {
+  const f = await createLoopbackFixture(t, "429-then-404-then-200", {
+    retryAfterHeader: "1",
+  });
+
+  // 1) Initial request receives 429 with Retry-After: 1 (no auto-retry).
+  await assert.rejects(
+    f.client.post(
+      "/drives/acme-drive/items/acme-item/children",
+      { name: "fictional-folder", folder: {} },
+      { retries: 1, timeout: 500 },
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof GraphApiError);
+      assert.equal(error.statusCode, 429);
+      return true;
+    },
+  );
+  assert.equal(f.requests, 1);
+
+  // 2) Next request waits for Retry-After (~1s) and receives 404 (does not clear rateLimitDelay).
+  await assert.rejects(
+    f.client.get("/drives/acme-drive/items/missing-folder", undefined, {
+      retries: 1,
+      timeout: 500,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof GraphApiError);
+      assert.equal(error.statusCode, 404);
+      return true;
+    },
+  );
+  assert.equal(f.requests, 2);
+  const firstWaitMs = f.requestTimes[1] - f.requestTimes[0];
+  assert.ok(
+    firstWaitMs >= 900,
+    `Expected request 2 to honor Retry-After: 1 (>= 900ms), got ${firstWaitMs}ms`,
+  );
+
+  // 3) Third request after the deadline has already passed must proceed without a second 1s wait.
+  const third = await f.client.get(
+    "/drives/acme-drive/items/acme-item",
+    undefined,
+    { retries: 1, timeout: 500 },
+  );
+  assert.equal(third.success, true);
+  assert.equal(f.requests, 3);
+  const secondGapMs = f.requestTimes[2] - f.requestTimes[1];
+  assert.ok(
+    secondGapMs < 500,
+    `Expected request 3 not to wait a second Retry-After (< 500ms), got ${secondGapMs}ms`,
+  );
+});
+
+test("concurrent request waking at the end of Retry-After does not cause a second Retry-After wait", async (t) => {
+  const f = await createLoopbackFixture(t, "429-concurrent-404", {
+    retryAfterHeader: "1",
+    fastBackoff: false,
+  });
+
+  // Override RetryHelper.getRetryDelay slightly above 1000ms (1150ms) so the
+  // concurrent request wakes at ~1000ms (right at the end of Retry-After)
+  // before the retried POST re-enters handleRateLimit at ~1150ms.
+  const origDelay = RetryHelper.getRetryDelay;
+  RetryHelper.getRetryDelay = () => 1150;
+  t.after(() => {
+    RetryHelper.getRetryDelay = origDelay;
+  });
+
+  const postPromise = f.client.post(
+    "/drives/acme-drive/items/acme-item/children",
+    { name: "fictional-folder", folder: {} },
+    { retries: 2, timeout: 500 },
+  );
+
+  // Wait until the server has received request #1 and the client has processed
+  // the 429 Retry-After header, then start a concurrent request that blocks in
+  // handleRateLimit until ~1000ms and receives 404 (leaving rateLimitDelay set).
+  const waitStart = Date.now();
+  while (f.requests < 1 && Date.now() - waitStart < 2000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(f.requests, 1, "Expected initial POST to reach server");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const concurrentPromise = assert.rejects(
+    f.client.get("/drives/acme-drive/items/concurrent-404", undefined, {
+      retries: 1,
+      timeout: 500,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof GraphApiError);
+      assert.equal(error.statusCode, 404);
+      return true;
+    },
+  );
+
+  const [postResult] = await Promise.all([postPromise, concurrentPromise]);
+  assert.equal(postResult.success, true);
+  assert.equal(f.requests, 3);
+  const concurrentWaitMs = f.requestTimes[1] - f.requestTimes[0];
+  assert.ok(
+    concurrentWaitMs >= 900,
+    `Expected concurrent request to wait for Retry-After (>= 900ms), got ${concurrentWaitMs}ms`,
+  );
+  // Before the fix, the concurrent request reset the rate-limit timestamp at
+  // ~1000ms, forcing the POST retry to sleep a second ~1000ms window.
+  const retryGapAfterConcurrentMs = f.requestTimes[2] - f.requestTimes[1];
+  assert.ok(
+    retryGapAfterConcurrentMs < 600,
+    `Expected POST retry not to wait a second Retry-After (< 600ms after concurrent request), got ${retryGapAfterConcurrentMs}ms`,
   );
 });
 
